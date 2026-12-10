@@ -1,0 +1,11 @@
+{
+  "name": "gitlab-query",
+  "version": "1.0.0",
+  "description": "Small web interface to query GitLab epics, their comments and child epics",
+  "main": "server.js",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "mock": "node mock/mock-gitlab.js"
+  }
+}

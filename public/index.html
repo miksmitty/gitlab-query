@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitLab Query</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1f2430; --mute:#6b7385; --line:#e1e4ea; --accent:#2f5fd0; --ok:#1a7f4b; --warn:#b4540a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:10px 20px; display:flex; align-items:center; gap:16px; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:16px; margin:0; }
+  header .conn { margin-left:auto; color:var(--mute); font-size:12px; }
+  main { max-width:1100px; margin:0 auto; padding:18px 20px 60px; }
+  .tabs { display:flex; gap:4px; margin-bottom:12px; }
+  .tabs button { border:1px solid var(--line); background:#fff; padding:6px 14px; border-radius:6px; cursor:pointer; }
+  .tabs button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; margin-bottom:12px; }
+  label { font-size:12px; color:var(--mute); display:block; margin-bottom:2px; }
+  input[type=text], input[type=password], input[type=date], input[type=number], select { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; }
+  .row > div { flex:1; min-width:140px; }
+  .opts { display:flex; gap:16px; flex-wrap:wrap; margin-top:10px; align-items:center; }
+  .opts label { display:inline-flex; gap:5px; align-items:center; color:var(--ink); font-size:13px; margin:0; }
+  .opts input[type=number] { width:56px; }
+  button.primary { background:var(--accent); color:#fff; border:0; padding:8px 18px; border-radius:6px; cursor:pointer; font:inherit; }
+  button.ghost { background:#fff; border:1px solid var(--line); padding:6px 12px; border-radius:6px; cursor:pointer; font:inherit; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .err { background:#fdecec; border:1px solid #f3b8b8; color:#8a1f1f; padding:10px 12px; border-radius:6px; margin-bottom:12px; white-space:pre-wrap; }
+  .note { color:var(--mute); font-size:12px; }
+  .summary { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+  .summary .grow { flex:1; min-width:180px; }
+  .epic { border:1px solid var(--line); border-radius:8px; background:#fff; margin:8px 0; }
+  .epic > summary { padding:9px 12px; cursor:pointer; list-style:none; display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
+  .epic > summary::-webkit-details-marker { display:none; }
+  .epic > summary::before { content:"▸"; color:var(--mute); width:10px; }
+  .epic[open] > summary::before { content:"▾"; }
+  .epic .children { margin-left:18px; padding-right:0; }
+  .epic .body { padding:0 14px 12px 28px; }
+  .epic.root { border-color:var(--accent); }
+  .title { font-weight:600; }
+  .ref { color:var(--mute); font-size:12px; }
+  a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:underline; }
+  .pill { font-size:11px; padding:1px 7px; border-radius:10px; background:#eef0f4; color:#444; }
+  .pill.opened { background:#e0f3e8; color:var(--ok); } .pill.closed { background:#ececf3; color:#555; }
+  .meta { color:var(--mute); font-size:12px; margin:2px 0 8px; }
+  .comment { border-left:3px solid var(--line); padding:4px 0 4px 10px; margin:10px 0; }
+  .comment.system { opacity:.7; font-style:italic; }
+  .comment .who { font-size:12px; color:var(--mute); margin-bottom:2px; }
+  .comment .who b { color:var(--ink); }
+  .md p { margin:4px 0; } .md ul { margin:4px 0; padding-left:20px; } .md code { background:#f0f1f4; padding:0 4px; border-radius:3px; }
+  .md pre { background:#f0f1f4; padding:8px; border-radius:6px; overflow:auto; } .md h4,.md h5,.md h6 { margin:8px 0 2px; }
+  table.list { width:100%; border-collapse:collapse; } table.list th, table.list td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  table.list th { font-size:12px; color:var(--mute); }
+  .issues { margin:6px 0; font-size:13px; } .issues li { margin:2px 0; }
+  mark { background:#fff2a8; }
+  .hidden { display:none; }
+  .recent a { margin-right:12px; font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>GitLab Query</h1>
+  <span class="conn" id="conn">…</span>
+  <button class="ghost" id="settingsBtn">Settings</button>
+</header>
+<main>
+  <div id="error"></div>
+
+  <section id="settings" class="card hidden">
+    <div class="row">
+      <div style="flex:2"><label>GitLab URL</label><input type="text" id="sUrl" placeholder="https://gitlab.example.com"></div>
+      <div style="flex:2"><label>Personal access token (read_api scope) <span id="tokState"></span></label><input type="password" id="sToken" placeholder="leave blank to keep the saved token" autocomplete="off"></div>
+      <div style="flex:0"><button class="primary" id="saveSettings">Save &amp; test</button></div>
+    </div>
+    <p class="note">Saved to a private <code>.env</code> file on this machine; the token never goes to the browser after saving and is only sent to the URL above.</p>
+    <div id="testResult" class="note"></div>
+  </section>
+
+  <div class="tabs">
+    <button class="on" data-tab="epic">Epic report</button>
+    <button data-tab="find">Find epics</button>
+  </div>
+
+  <section id="tab-epic">
+    <form class="card" id="epicForm">
+      <div class="row">
+        <div style="flex:4"><label>Epic — paste its address, or <code>group/sub-group&amp;12</code></label><input type="text" id="ref" placeholder="https://gitlab.example.com/groups/my-group/-/epics/12" required></div>
+        <div style="flex:0"><button class="primary" id="run">Run query</button></div>
+      </div>
+      <div class="opts">
+        <label><input type="checkbox" id="oComments" checked> Comments</label>
+        <label><input type="checkbox" id="oSystem"> Include system notes</label>
+        <label><input type="checkbox" id="oChildren" checked> Child epics</label>
+        <label>depth <input type="number" id="oDepth" value="3" min="0" max="8"></label>
+        <label><input type="checkbox" id="oIssues"> Linked issues</label>
+        <label>Comments since <input type="date" id="oSince" style="width:auto"></label>
+      </div>
+      <div class="recent note" id="recent" style="margin-top:8px"></div>
+    </form>
+    <div id="result"></div>
+  </section>
+
+  <section id="tab-find" class="hidden">
+    <form class="card" id="findForm">
+      <div class="row">
+        <div style="flex:2"><label>Group (path)</label><input type="text" id="fGroup" placeholder="my-group/sub-group" required></div>
+        <div style="flex:2"><label>Search title / description</label><input type="text" id="fSearch"></div>
+        <div><label>Labels (comma separated)</label><input type="text" id="fLabels"></div>
+        <div style="flex:0;min-width:110px"><label>State</label><select id="fState"><option value="opened">Open</option><option value="closed">Closed</option><option value="all">All</option></select></div>
+        <div style="flex:0"><button class="primary">Search</button></div>
+      </div>
+      <p class="note">Includes sub-groups. Click an epic to run its report.</p>
+    </form>
+    <div id="findResult"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmtDate = (s) => s ? new Date(s).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+const fmtDay = (s) => s ? new Date(s).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '';
+let config = {}, lastData = null, filterText = '';
+
+async function api(p, opts) {
+  const r = await fetch('api/' + p, opts); // relative: works behind a path-prefixed proxy
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function showError(e) { $('error').innerHTML = e ? `<div class="err">${esc(e.message || e)}</div>` : ''; }
+
+// --- minimal markdown --------------------------------------------------------------------
+function md(src) {
+  let t = esc(src || '');
+  const blocks = [];
+  t = t.replace(/```[^\n]*\n([\s\S]*?)```/g, (_, c) => { blocks.push(`<pre>${c}</pre>`); return `\u0000${blocks.length - 1}\u0000`; });
+  const lines = t.split(/\r?\n/); let out = '', inList = false, para = [];
+  const flush = () => { if (para.length) { out += `<p>${inline(para.join('<br>'))}</p>`; para = []; } };
+  for (const ln of lines) {
+    const li = ln.match(/^\s*(?:[-*+]|\d+\.)\s+(?:\[( |x)\]\s+)?(.*)/);
+    const h = ln.match(/^(#{1,6})\s+(.*)/);
+    if (li) { flush(); if (!inList) { out += '<ul>'; inList = true; } out += `<li>${li[1] ? (li[1] === 'x' ? '☑ ' : '☐ ') : ''}${inline(li[2])}</li>`; continue; }
+    if (inList) { out += '</ul>'; inList = false; }
+    if (h) { flush(); const n = Math.max(4, h[1].length); out += `<h${n}>${inline(h[2])}</h${n}>`; }
+    else if (!ln.trim()) flush(); else para.push(ln);
+  }
+  flush(); if (inList) out += '</ul>';
+  return out.replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[i]);
+}
+function inline(s) {
+  return s.replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])_([^_]+)_(?=[\s).,]|$)/g, '$1<i>$2</i>')
+    .replace(/!?\[([^\]]*)\]\(([^)\s]+)\)/g, (m, txt, href) => `<a href="${safeHref(href)}" target="_blank" rel="noopener">${txt || href}</a>`)
+    .replace(/(^|[\s>])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+}
+function safeHref(h) {
+  h = h.replace(/&amp;/g, '&');
+  if (h.startsWith('/')) h = config.url + h; // GitLab-relative (uploads etc.)
+  return /^https?:\/\//i.test(h) ? esc(h) : '#';
+}
+
+// --- rendering ---------------------------------------------------------------------------
+function hl(html) { // highlight filter text in already-rendered html, outside tags
+  if (!filterText) return html;
+  const re = new RegExp('(' + filterText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
+  return html.replace(/(<[^>]+>)|([^<]+)/g, (m, tag, txt) => tag || txt.replace(re, '<mark>$1</mark>'));
+}
+function visibleNotes(n) {
+  const notes = n.notes || [];
+  return filterText ? notes.filter((c) => (c.body + ' ' + (c.author?.name || '')).toLowerCase().includes(filterText.toLowerCase())) : notes;
+}
+function renderEpic(n, root, newestFirst) {
+  const notes = visibleNotes(n);
+  const ordered = newestFirst ? [...notes].reverse() : notes;
+  const kids = (n.children || []).map((c) => renderEpic(c, false, newestFirst)).join('');
+  const ref = `&${n.iid}`;
+  let body = `<div class="meta">${n.author ? 'by ' + esc(n.author.name) + ' · ' : ''}`
+    + `${n.start_date || n.due_date ? esc(fmtDay(n.start_date) || '?') + ' → ' + esc(fmtDay(n.due_date) || '?') + ' · ' : ''}updated ${esc(fmtDate(n.updated_at))}`
+    + `${n.labels.length ? ' · ' + n.labels.map((l) => `<span class="pill">${esc(l)}</span>`).join(' ') : ''}</div>`;
+  if (n.description) body += `<details><summary class="note" style="cursor:pointer">Description</summary><div class="md">${md(n.description)}</div></details>`;
+  if (n.error) body += `<div class="err">${esc(n.error)}</div>`;
+  if (n.notesError) body += `<div class="err">Comments: ${esc(n.notesError)}</div>`;
+  if (n.notes) {
+    body += `<div class="note" style="margin-top:8px">${notes.length} comment${notes.length === 1 ? '' : 's'}${filterText ? ' matching' : ''}</div>`;
+    body += ordered.map((c) => `<div class="comment${c.system ? ' system' : ''}"><div class="who"><b>${esc(c.author?.name || 'unknown')}</b> · ${esc(fmtDate(c.created_at))}</div><div class="md">${hl(md(c.body))}</div></div>`).join('');
+  }
+  if (n.issuesError) body += `<div class="err">Issues: ${esc(n.issuesError)}</div>`;
+  if (n.issues?.length) body += `<div class="note" style="margin-top:8px">${n.issues.length} linked issue${n.issues.length === 1 ? '' : 's'}</div><ul class="issues">`
+    + n.issues.map((i) => `<li><span class="pill ${esc(i.state)}">${esc(i.state)}</span> <a href="${esc(i.web_url)}" target="_blank" rel="noopener">${esc(i.title)}</a> <span class="ref">${esc(i.project)}#${i.iid}</span>${i.assignees.length ? ' · ' + esc(i.assignees.map((a) => a.name).join(', ')) : ''}${i.due_date ? ' · due ' + esc(fmtDay(i.due_date)) : ''}</li>`).join('') + '</ul>';
+  if (n.childrenTruncated) body += `<div class="note">Child epics not expanded (depth limit reached).</div>`;
+  const hasMatch = !filterText || notes.length || (n.children || []).some(hasHit);
+  if (!hasMatch) return '';
+  return `<details class="epic${root ? ' root' : ''}" ${root || filterText ? 'open' : ''}>
+    <summary><span class="title">${esc(n.title)}</span> <span class="ref">${ref}</span> <span class="pill ${esc(n.state)}">${esc(n.state)}</span>
+    <a href="${esc(n.web_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" class="ref">open ↗</a></summary>
+    <div class="body">${body}${kids ? `<div class="children">${kids}</div>` : ''}</div></details>`;
+}
+function hasHit(n) { return visibleNotes(n).length > 0 || (n.children || []).some(hasHit); }
+
+function renderResult() {
+  if (!lastData) return;
+  const { tree, stats, fetched_at } = lastData;
+  const newest = $('sortNew')?.checked ?? true;
+  $('result').innerHTML = `<div class="card summary">
+    <div><b>${esc(tree.title)}</b><div class="note">${stats.epics} epic${stats.epics === 1 ? '' : 's'} · ${stats.notes} comment${stats.notes === 1 ? '' : 's'}${stats.issues ? ' · ' + stats.issues + ' issues' : ''} · fetched ${esc(fmtDate(fetched_at))}</div></div>
+    <div class="grow"><input type="text" id="filter" placeholder="Filter comments (text or author)…" value="${esc(filterText)}"></div>
+    <label style="display:inline-flex;gap:5px;align-items:center;margin:0;color:var(--ink)"><input type="checkbox" id="sortNew" ${newest ? 'checked' : ''}> newest first</label>
+    <button class="ghost" id="expand">Expand all</button><button class="ghost" id="collapse">Collapse all</button>
+    <button class="ghost" id="copyMd">Copy Markdown</button>
+    <select id="exportSel" style="width:auto"><option value="">Export…</option><option value="md">Markdown (.md)</option><option value="html">Web page (.html)</option><option value="csv">Excel / CSV (.csv)</option><option value="json">Raw data (.json)</option></select>
+  </div>${renderEpic(tree, true, newest) || '<p class="note">No comments match.</p>'}`;
+  const f = $('filter');
+  f.oninput = () => { filterText = f.value.trim(); const pos = f.selectionStart; renderResult(); const nf = $('filter'); nf.focus(); nf.setSelectionRange(pos, pos); };
+  $('sortNew').onchange = renderResult;
+  $('expand').onclick = () => document.querySelectorAll('#result details.epic').forEach((d) => d.open = true);
+  $('collapse').onclick = () => document.querySelectorAll('#result details.epic').forEach((d, i) => d.open = i === 0);
+  $('copyMd').onclick = async (e) => { await navigator.clipboard.writeText(toMarkdown()); e.target.textContent = 'Copied ✓'; setTimeout(() => e.target.textContent = 'Copy Markdown', 1500); };
+  $('exportSel').onchange = (e) => { const f = e.target.value; e.target.value = ''; if (f) exportAs(f); };
+}
+
+function toMarkdown() {
+  const newest = $('sortNew').checked; const out = [];
+  const walk = (n, lvl) => {
+    out.push(`${'#'.repeat(Math.min(lvl, 6))} ${n.title} (&${n.iid}, ${n.state})`, '', `${n.web_url}`);
+    const bits = [];
+    if (n.start_date || n.due_date) bits.push(`Dates: ${n.start_date || '?'} → ${n.due_date || '?'}`);
+    if (n.labels.length) bits.push(`Labels: ${n.labels.join(', ')}`);
+    if (bits.length) out.push('', bits.join(' · '));
+    if (n.description) out.push('', '> ' + n.description.trim().replace(/\n/g, '\n> '));
+    const notes = visibleNotes(n); const ord = newest ? [...notes].reverse() : notes;
+    for (const c of ord) out.push('', `**${c.author?.name || 'unknown'}** — ${fmtDate(c.created_at)}${c.system ? ' _(system)_' : ''}`, '', c.body.trim());
+    if (n.issues?.length) { out.push('', '**Issues**'); n.issues.forEach((i) => out.push(`- [${i.state}] [${i.title}](${i.web_url})`)); }
+    out.push('');
+    (n.children || []).forEach((c) => walk(c, lvl + 1));
+  };
+  walk(lastData.tree, 1);
+  return out.join('\n');
+}
+
+function download(name, text, type) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function toCsv() {
+  const newest = $('sortNew').checked;
+  const cols = ['row_type', 'epic_iid', 'epic_title', 'epic_state', 'parent_epic_iid', 'level', 'epic_url', 'start_date', 'due_date', 'labels', 'author', 'date', 'text', 'system_note'];
+  const q = (v) => { v = String(v ?? ''); return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const rows = [cols];
+  const walk = (n, parent, lvl) => {
+    const base = [n.iid, n.title, n.state, parent ?? '', lvl, n.web_url, n.start_date || '', n.due_date || '', n.labels.join('; ')];
+    const notes = visibleNotes(n); const ord = newest ? [...notes].reverse() : notes;
+    if (!ord.length) rows.push(['epic', ...base, '', '', '', '']);
+    ord.forEach((c) => rows.push(['comment', ...base, c.author?.name || '', c.created_at, c.body, c.system ? 'yes' : '']));
+    (n.issues || []).forEach((i) => rows.push(['issue', ...base, (i.assignees || []).map((a) => a.name).join('; '), i.due_date || '', `[${i.state}] ${i.title} — ${i.web_url}`, '']));
+    (n.children || []).forEach((c) => walk(c, n.iid, lvl + 1));
+  };
+  walk(lastData.tree, '', 0);
+  return '\ufeff' + rows.map((r) => r.map(q).join(',')).join('\r\n'); // BOM so Excel reads UTF-8
+}
+function toHtml() {
+  const t = lastData.tree;
+  const body = renderEpic(t, true, $('sortNew').checked).replace(/<details class="epic/g, '<details open class="epic');
+  const css = document.querySelector('style').textContent;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${esc(t.title)} — epic report</title><style>${css} body{padding:20px;max-width:1000px;margin:0 auto}</style></head><body><h2>${esc(t.title)}</h2><p class="note">${lastData.stats.epics} epics · ${lastData.stats.notes} comments · generated ${esc(fmtDate(lastData.fetched_at))}</p>${body}</body></html>`;
+}
+function exportAs(fmt) {
+  const base = `epic-${lastData.tree.iid}-report`;
+  if (fmt === 'md') download(base + '.md', toMarkdown(), 'text/markdown');
+  else if (fmt === 'html') download(base + '.html', toHtml(), 'text/html');
+  else if (fmt === 'csv') download(base + '.csv', toCsv(), 'text/csv;charset=utf-8');
+  else if (fmt === 'json') download(base + '.json', JSON.stringify(lastData, null, 2), 'application/json');
+}
+
+// --- actions -----------------------------------------------------------------------------
+async function loadConfig() {
+  config = await api('config');
+  $('conn').textContent = config.url ? `${config.url}${config.hasToken ? '' : ' (no token)'}` : 'not connected';
+  const isDemo = /^https?:\/\/localhost:3181$/.test(config.url);
+  const example = isDemo ? `${config.url}/groups/acme/platform/-/epics/1` : `${config.url || 'https://gitlab.example.com'}/groups/my-group/-/epics/12`;
+  $('ref').placeholder = example;
+  if (isDemo && !$('ref').value) $('ref').value = example; // demo data: start with a working query
+  $('sUrl').value = config.url; $('tokState').textContent = config.hasToken ? '(saved)' : '(not set)';
+  if (!config.url || !config.hasToken) $('settings').classList.remove('hidden');
+}
+$('settingsBtn').onclick = () => $('settings').classList.toggle('hidden');
+$('saveSettings').onclick = async () => {
+  showError(); $('testResult').textContent = 'Saving…';
+  try {
+    await api('settings', { method: 'POST', body: JSON.stringify({ url: $('sUrl').value, token: $('sToken').value }) });
+    $('sToken').value = ''; await loadConfig();
+    const t = await api('test');
+    $('testResult').textContent = `✓ Connected as ${t.user} (@${t.username})${t.version ? ', GitLab ' + t.version : ''}`;
+  } catch (e) { $('testResult').textContent = ''; showError(e); }
+};
+document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  $('tab-epic').classList.toggle('hidden', b.dataset.tab !== 'epic'); $('tab-find').classList.toggle('hidden', b.dataset.tab !== 'find');
+});
+
+function recent() { try { return JSON.parse(localStorage.getItem('recent') || '[]'); } catch { return []; } }
+function drawRecent() {
+  $('recent').innerHTML = recent().length ? 'Recent: ' + recent().map((r, i) => `<a href="#" data-i="${i}">${esc(r.label)}</a>`).join('') : '';
+  $('recent').querySelectorAll('a').forEach((a) => a.onclick = (e) => { e.preventDefault(); $('ref').value = recent()[a.dataset.i].ref; $('epicForm').requestSubmit(); });
+}
+async function runEpic(ref) {
+  showError(); $('run').disabled = true; $('run').textContent = 'Loading…'; $('result').innerHTML = '';
+  const p = new URLSearchParams({ ref, comments: +$('oComments').checked, system: +$('oSystem').checked, children: +$('oChildren').checked, depth: $('oDepth').value, issues: +$('oIssues').checked, since: $('oSince').value });
+  try {
+    lastData = await api('epic?' + p); filterText = '';
+    const label = `${lastData.tree.title.slice(0, 40)} (&${lastData.tree.iid})`;
+    localStorage.setItem('recent', JSON.stringify([{ ref, label }, ...recent().filter((r) => r.ref !== ref)].slice(0, 6)));
+    drawRecent(); renderResult();
+  } catch (e) { showError(e); }
+  $('run').disabled = false; $('run').textContent = 'Run query';
+}
+$('epicForm').onsubmit = (e) => { e.preventDefault(); runEpic($('ref').value.trim()); };
+
+$('findForm').onsubmit = async (e) => {
+  e.preventDefault(); showError(); $('findResult').innerHTML = '<p class="note">Searching…</p>';
+  try {
+    const p = new URLSearchParams({ group: $('fGroup').value.trim(), search: $('fSearch').value, labels: $('fLabels').value, state: $('fState').value });
+    const { epics } = await api('epics?' + p);
+    $('findResult').innerHTML = epics.length ? `<div class="card"><table class="list"><tr><th>Epic</th><th>State</th><th>Dates</th><th>Updated</th></tr>${epics.map((x, i) => `<tr><td><a href="#" data-i="${i}">${esc(x.title)}</a> <span class="ref">${esc(x.group)}&amp;${x.iid}</span> ${x.labels.map((l) => `<span class="pill">${esc(l)}</span>`).join(' ')}</td><td><span class="pill ${esc(x.state)}">${esc(x.state)}</span></td><td>${esc(fmtDay(x.start_date))} ${x.due_date ? '→ ' + esc(fmtDay(x.due_date)) : ''}</td><td>${esc(fmtDay(x.updated_at))}</td></tr>`).join('')}</table></div>` : '<p class="note">No epics found.</p>';
+    $('findResult').querySelectorAll('a[data-i]').forEach((a) => a.onclick = (ev) => {
+      ev.preventDefault(); const x = epics[a.dataset.i];
+      document.querySelector('[data-tab=epic]').click(); $('ref').value = x.web_url; runEpic(x.web_url);
+    });
+  } catch (err) { $('findResult').innerHTML = ''; showError(err); }
+};
+
+loadConfig().then(drawRecent).catch(showError);
+</script>
+</body>
+</html>
