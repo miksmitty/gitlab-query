@@ -1,9 +1,9 @@
 // Fake GitLab (REST v4 subset) for trying gitlab-query without a real server.
-// node mock/mock-gitlab.js   ->  http://localhost:3181, token "glpat-demo-token-local-only"
+// node mock/mock-gitlab.js   ->  http://localhost:3181, token "local-demo-token-only"
 const http = require('http');
 const PORT = process.env.MOCK_PORT || 3181;
 const BASE = `http://localhost:${PORT}`;
-const TOKEN = 'glpat-demo-token-local-only';
+const TOKEN = 'local-demo-token-only';
 const people = { ann: { name: 'Ann Lee', username: 'ann' }, raj: { name: 'Raj Patel', username: 'raj' }, sam: { name: 'Sam Cole', username: 'sam' }, bot: { name: 'GitLab Bot', username: 'bot' } };
 
 const mk = (iid, title, parent, o = {}) => ({
