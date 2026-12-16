@@ -8,68 +8,45 @@ if (typeof fetch !== 'function') {
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { HttpError, gl, parseEpicRef } = require('./lib/gitlab');
+const { testConnection } = require('./lib/connect');
+const { loadSettings, writeSettings, applyBody } = require('./lib/settings');
+const { chooseProxy, redactProxy, proxyHasPassword } = require('./lib/net');
 
-const PORT = process.env.PORT || 3180;
+const PORT = process.env.PORT !== undefined && process.env.PORT !== '' ? Number(process.env.PORT) : 3180;
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const ENV_FILE = path.join(__dirname, '.env');
+const ENV_KEYS = ['GITLAB_URL', 'GITLAB_TOKEN', 'GITLAB_CA_FILE', 'GITLAB_PROXY'];
 
-// Settings come from the environment, falling back to .env next to server.js.
-function readEnvFile() {
-  const out = {};
+function configView() {
+  const saved = loadSettings();
+  let envProxy = '';
   try {
-    for (const line of fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/)) {
-      const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
-      if (m) out[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+    if (saved.proxy !== 'direct') {
+      const sample = saved.url && /^https?:\/\//i.test(saved.url) ? saved.url : 'https://gitlab.example.com';
+      const choice = chooseProxy(sample, '');
+      if (choice.proxy) envProxy = redactProxy(choice.proxy);
     }
-  } catch { /* no .env yet */ }
-  return out;
-}
-function settings() {
-  const f = readEnvFile();
-  const url = (process.env.GITLAB_URL || f.GITLAB_URL || '').replace(/\/+$/, '');
-  const token = process.env.GITLAB_TOKEN || f.GITLAB_TOKEN || '';
-  return { url, token };
+  } catch { /* the connection test reports a bad environment proxy */ }
+  const savedProxy = saved.proxy && saved.proxy !== 'direct';
+  return {
+    url: saved.url,
+    hasToken: !!saved.token,
+    caFile: saved.caFile || '',
+    direct: saved.proxy === 'direct',
+    // A proxy password stays in .env. The field is left blank so a later save cannot drop it.
+    proxy: savedProxy && !proxyHasPassword(saved.proxy) ? saved.proxy : '',
+    proxySaved: !!savedProxy,
+    proxyDisplay: savedProxy ? redactProxy(saved.proxy) : '',
+    envProxy,
+  };
 }
 
-class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
-}
-
-// --- GitLab client -------------------------------------------------------------------------
-async function gl(apiPath, params = {}, { all = false, maxPages = 20 } = {}) {
-  const { url, token } = settings();
-  if (!url || !token) throw new HttpError(400, 'GitLab URL and token are not set up yet (use Settings).');
-  const results = [];
-  let page = 1;
-  for (;;) {
-    const u = new URL(`${url}/api/v4${apiPath}`);
-    for (const [k, v] of Object.entries({ per_page: 100, ...params, page })) {
-      if (v !== undefined && v !== '' && v !== null) u.searchParams.set(k, v);
-    }
-    let res;
-    try {
-      res = await fetch(u, { headers: { 'PRIVATE-TOKEN': token, Accept: 'application/json' } });
-    } catch (err) {
-      throw new HttpError(502, `Couldn't reach ${url}: ${err.cause?.message || err.message}`);
-    }
-    if (!res.ok) {
-      let detail = '';
-      try { const j = await res.json(); detail = j.message || j.error || ''; if (typeof detail === 'object') detail = JSON.stringify(detail); } catch { /* not json */ }
-      const hint = res.status === 401 ? 'token rejected' : res.status === 403 ? 'token lacks access (needs read_api)' : res.status === 404 ? 'not found, or no access' : '';
-      throw new HttpError(res.status, `GitLab ${res.status} on ${apiPath}${hint ? ` — ${hint}` : ''}${detail ? `: ${detail}` : ''}`);
-    }
-    const data = await res.json();
-    if (!all) return data;
-    results.push(...data);
-    const next = res.headers.get('x-next-page');
-    if (!next || page >= maxPages) return results;
-    page = Number(next);
-  }
+function rememberFileSettings() {
+  for (const key of ENV_KEYS) delete process.env[key];
 }
 
 const enc = encodeURIComponent;
 
-// Run fn over items with limited concurrency.
 async function pool(items, limit, fn) {
   const out = new Array(items.length);
   let i = 0;
@@ -79,16 +56,16 @@ async function pool(items, limit, fn) {
   return out;
 }
 
-const slimUser = (u) => (u ? { name: u.name, username: u.username } : null);
+const slimUser = (user) => (user ? { name: user.name, username: user.username } : null);
 
-function slimEpic(e) {
+function slimEpic(epic) {
   return {
-    id: e.id, iid: e.iid, group_id: e.group_id, title: e.title, state: e.state,
-    web_url: e.web_url, labels: e.labels || [], author: slimUser(e.author),
-    start_date: e.start_date || null, due_date: e.due_date || null,
-    created_at: e.created_at, updated_at: e.updated_at,
-    description: e.description || '',
-    parent_iid: e.parent_iid || null,
+    id: epic.id, iid: epic.iid, group_id: epic.group_id, title: epic.title, state: epic.state,
+    web_url: epic.web_url, labels: epic.labels || [], author: slimUser(epic.author),
+    start_date: epic.start_date || null, due_date: epic.due_date || null,
+    created_at: epic.created_at, updated_at: epic.updated_at,
+    description: epic.description || '',
+    parent_iid: epic.parent_iid || null,
   };
 }
 
@@ -103,118 +80,125 @@ async function getNotes(groupId, iid, opts) {
     } else throw err;
   }
   return notes
-    .filter((n) => opts.system || !n.system)
-    .filter((n) => !opts.since || n.created_at >= opts.since)
-    .map((n) => ({ id: n.id, author: slimUser(n.author), created_at: n.created_at, updated_at: n.updated_at, system: !!n.system, body: n.body || '' }));
+    .filter((note) => opts.system || !note.system)
+    .filter((note) => !opts.since || note.created_at >= opts.since)
+    .map((note) => ({ id: note.id, author: slimUser(note.author), created_at: note.created_at, updated_at: note.updated_at, system: !!note.system, body: note.body || '' }));
 }
 
-// Build an epic node: details, comments, issues, and (recursively) child epics.
 async function buildEpic(groupId, iid, opts, depth, stats) {
-  const e = await gl(`/groups/${groupId}/epics/${iid}`);
-  const node = slimEpic(e);
+  const epic = await gl(`/groups/${groupId}/epics/${iid}`);
+  const node = slimEpic(epic);
   stats.epics++;
   const tasks = [];
   if (opts.comments) {
-    tasks.push(getNotes(e.group_id, e.iid, { ...opts, epicId: e.id }).then((n) => { node.notes = n; stats.notes += n.length; })
+    tasks.push(getNotes(epic.group_id, epic.iid, { ...opts, epicId: epic.id }).then((notes) => { node.notes = notes; stats.notes += notes.length; })
       .catch((err) => { node.notes = []; node.notesError = err.message; }));
   }
   if (opts.issues) {
-    tasks.push(gl(`/groups/${e.group_id}/epics/${e.iid}/issues`, {}, { all: true }).then((list) => {
-      node.issues = list.map((i) => ({ iid: i.iid, title: i.title, state: i.state, web_url: i.web_url, labels: i.labels || [], assignees: (i.assignees || []).map(slimUser), due_date: i.due_date || null, project: (i.references?.full || '').replace(/#\d+$/, '') }));
+    tasks.push(gl(`/groups/${epic.group_id}/epics/${epic.iid}/issues`, {}, { all: true }).then((list) => {
+      node.issues = list.map((issue) => ({ iid: issue.iid, title: issue.title, state: issue.state, web_url: issue.web_url, labels: issue.labels || [], assignees: (issue.assignees || []).map(slimUser), due_date: issue.due_date || null, project: (issue.references?.full || '').replace(/#\d+$/, '') }));
       stats.issues += node.issues.length;
     }).catch((err) => { node.issues = []; node.issuesError = err.message; }));
   }
   let kids = [];
   if (opts.children && depth < opts.depth) {
-    tasks.push(gl(`/groups/${e.group_id}/epics/${e.iid}/epics`, {}, { all: true }).then((l) => { kids = l; }));
+    tasks.push(gl(`/groups/${epic.group_id}/epics/${epic.iid}/epics`, {}, { all: true }).then((list) => { kids = list; }));
   }
   await Promise.all(tasks);
   node.children = [];
   if (kids.length) {
     kids.sort((a, b) => a.iid - b.iid);
-    node.children = await pool(kids, 4, (k) => buildEpic(k.group_id, k.iid, opts, depth + 1, stats).catch((err) => ({ ...slimEpic(k), children: [], error: err.message })));
+    node.children = await pool(kids, 4, (kid) => buildEpic(kid.group_id, kid.iid, opts, depth + 1, stats).catch((err) => ({ ...slimEpic(kid), children: [], error: err.message })));
   } else if (opts.children && depth >= opts.depth) {
     node.childrenTruncated = true;
   }
   return node;
 }
 
-// Accept an epic web address or "group/path&12" / "group/path#12" / "group/path 12".
-function parseEpicRef(ref, base) {
-  ref = (ref || '').trim();
-  let m = ref.match(/^(https?:\/\/[^/]+)(?:\/.*?)?\/groups\/(.+?)\/-\/epics\/(\d+)/);
-  if (m) {
-    if (base && m[1].toLowerCase() !== base.toLowerCase()) throw new HttpError(400, `That address is on ${m[1]}, not the configured GitLab (${base}). The token is only ever sent to the configured server.`);
-    return { group: m[2], iid: Number(m[3]) };
-  }
-  m = ref.match(/^\/?(.+?)\s*[&#\s]\s*(\d+)$/);
-  if (m) return { group: m[1].replace(/^\/|\/$/g, ''), iid: Number(m[2]) };
-  throw new HttpError(400, 'Enter an epic address (…/groups/my-group/-/epics/12) or "my-group/sub-group&12".');
+const bool = (value, fallback) => (value == null ? fallback : value === '1' || value === 'true');
+
+function candidateFromBody(body) {
+  const saved = loadSettings();
+  return {
+    url: body.url != null && String(body.url).trim() ? String(body.url) : saved.url,
+    token: body.token != null && String(body.token).trim() ? String(body.token) : saved.token,
+    caFile: body.caFile != null ? String(body.caFile).trim() : saved.caFile,
+    proxy: Object.prototype.hasOwnProperty.call(body, 'proxy') ? body.proxy : saved.proxy,
+  };
 }
 
-// --- routes ----------------------------------------------------------------------------------
-const bool = (v, d) => (v == null ? d : v === '1' || v === 'true');
-
-async function route(req, res, url) {
-  const q = Object.fromEntries(url.searchParams);
-  if (url.pathname === '/api/config') {
-    const s = settings();
-    return { url: s.url, hasToken: !!s.token };
-  }
+async function route(req, url) {
+  const query = Object.fromEntries(url.searchParams);
+  if (url.pathname === '/api/config' && req.method === 'GET') return configView();
   if (url.pathname === '/api/settings' && req.method === 'POST') {
-    const body = JSON.parse(await readBody(req) || '{}');
-    const cur = settings();
-    const newUrl = String(body.url ?? cur.url).trim().replace(/\/+$/, '');
-    const newToken = body.token ? String(body.token).trim() : cur.token;
-    if (!/^https?:\/\/[^\s]+$/.test(newUrl)) throw new HttpError(400, 'GitLab URL must start with http:// or https://');
-    fs.writeFileSync(ENV_FILE, `GITLAB_URL=${newUrl}\nGITLAB_TOKEN=${newToken}\n`, { mode: 0o600 });
-    delete process.env.GITLAB_URL; delete process.env.GITLAB_TOKEN; // .env now wins
-    return { url: newUrl, hasToken: !!newToken };
+    const body = parseJson(await readBody(req));
+    const merged = applyBody(loadSettings(), body);
+    if (merged.error) throw new HttpError(400, merged.error);
+    writeSettings(merged.settings);
+    rememberFileSettings();
+    return configView();
   }
-  if (url.pathname === '/api/test') {
-    const me = await gl('/user');
-    const { url: base } = settings();
-    let version = null;
-    try { version = (await gl('/version')).version; } catch { /* not allowed */ }
-    return { user: me.name, username: me.username, version, url: base };
+  if (url.pathname === '/api/test' && (req.method === 'GET' || req.method === 'POST')) {
+    const body = req.method === 'POST' ? parseJson(await readBody(req)) : {};
+    return testConnection(candidateFromBody(body));
   }
-  if (url.pathname === '/api/epic') {
-    const { url: base } = settings();
-    const ref = parseEpicRef(q.ref, base);
+  if (url.pathname === '/api/epic' && req.method === 'GET') {
+    const { url: base } = loadSettings();
+    const ref = parseEpicRef(query.ref, base);
     const opts = {
-      comments: bool(q.comments, true), system: bool(q.system, false), issues: bool(q.issues, false),
-      children: bool(q.children, true), depth: Math.min(Math.max(Number(q.depth) || 3, 0), 8),
-      since: q.since ? new Date(q.since).toISOString() : '',
+      comments: bool(query.comments, true), system: bool(query.system, false), issues: bool(query.issues, false),
+      children: bool(query.children, true), depth: Math.min(Math.max(Number(query.depth) || 3, 0), 8),
+      since: query.since ? new Date(query.since).toISOString() : '',
     };
     const stats = { epics: 0, notes: 0, issues: 0 };
     const tree = await buildEpic(enc(ref.group), ref.iid, opts, 0, stats);
     return { tree, stats, fetched_at: new Date().toISOString() };
   }
-  if (url.pathname === '/api/epics') {
-    if (!q.group) throw new HttpError(400, 'Enter a group.');
-    const params = { state: q.state || 'opened', search: q.search || undefined, labels: q.labels || undefined, include_descendant_groups: 'true', order_by: 'updated_at', sort: 'desc' };
-    const list = await gl(`/groups/${enc(q.group)}/epics`, params, { all: true, maxPages: 3 });
-    return { epics: list.map((e) => ({ iid: e.iid, group_id: e.group_id, title: e.title, state: e.state, web_url: e.web_url, labels: e.labels || [], parent_iid: e.parent_iid || null, start_date: e.start_date, due_date: e.due_date, updated_at: e.updated_at, group: (e.web_url.match(/\/groups\/(.+?)\/-\/epics/) || [])[1] || q.group })) };
+  if (url.pathname === '/api/epics' && req.method === 'GET') {
+    if (!query.group) throw new HttpError(400, 'Enter a group.');
+    const params = { state: query.state || 'opened', search: query.search || undefined, labels: query.labels || undefined, include_descendant_groups: 'true', order_by: 'updated_at', sort: 'desc' };
+    const list = await gl(`/groups/${enc(query.group)}/epics`, params, { all: true, maxPages: 3 });
+    return { epics: list.map((epic) => ({ iid: epic.iid, group_id: epic.group_id, title: epic.title, state: epic.state, web_url: epic.web_url, labels: epic.labels || [], parent_iid: epic.parent_iid || null, start_date: epic.start_date, due_date: epic.due_date, updated_at: epic.updated_at, group: (epic.web_url.match(/\/groups\/(.+?)\/-\/epics/) || [])[1] || query.group })) };
   }
   throw new HttpError(404, 'Not found');
 }
 
+function parseJson(text) {
+  if (!text) return {};
+  try { return JSON.parse(text); } catch { throw new HttpError(400, 'That request was not valid JSON.'); }
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let b = '';
-    req.on('data', (c) => { b += c; if (b.length > 1e6) { reject(new HttpError(413, 'Too large')); req.destroy(); } });
-    req.on('end', () => resolve(b));
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; if (body.length > 1e6) { reject(new HttpError(413, 'Too large')); req.destroy(); } });
+    req.on('end', () => resolve(body));
     req.on('error', reject);
   });
 }
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 
-http.createServer(async (req, res) => {
+function logConnection(saved) {
+  if (!saved.url || !saved.token) {
+    console.log('No GitLab connection yet: click Settings in the page and enter your GitLab URL and token.');
+    return;
+  }
+  console.log(`Checking ${saved.url} …`);
+  testConnection(saved).then((result) => {
+    console.log(result.ok ? result.summary : `✗ ${result.summary}`);
+    for (const item of result.checks) {
+      if (item.status === 'fail') console.error(`  ${item.detail}${item.fix ? `\n  ${item.fix}` : ''}`);
+      else if (item.status === 'warn') console.log(`  ! ${item.title} — ${item.detail}`);
+    }
+  }).catch((err) => console.error(err.message));
+}
+
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname.startsWith('/api/')) {
     try {
-      const data = await route(req, res, url);
+      const data = await route(req, url);
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(data));
     } catch (err) {
@@ -232,15 +216,17 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
     res.end(buf);
   });
-})
-  .on('error', (err) => {
-    console.error(err.code === 'EADDRINUSE'
-      ? `Port ${PORT} is already in use — probably gitlab-query is already running. Open http://localhost:${PORT}, or stop the other copy first.`
-      : err.message);
-    process.exit(1);
-  })
-  .listen(PORT, '127.0.0.1', () => {
-    const s = settings();
-    console.log(`gitlab-query is running — open http://localhost:${PORT} in your browser`);
-    console.log(s.url && s.token ? `Connected to ${s.url}` : 'No GitLab connection yet: click Settings in the page and enter your GitLab URL and token.');
-  });
+});
+
+server.on('error', (err) => {
+  console.error(err.code === 'EADDRINUSE'
+    ? `Port ${PORT} is already in use — probably gitlab-query is already running. Open http://localhost:${PORT}, or stop the other copy first.`
+    : err.message);
+  process.exit(1);
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  const actual = server.address().port;
+  console.log(`gitlab-query is running — open http://localhost:${actual} in your browser`);
+  logConnection(loadSettings());
+});

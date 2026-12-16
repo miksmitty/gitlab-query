@@ -1,9 +1,9 @@
 // Fake GitLab (REST v4 subset) for trying gitlab-query without a real server.
-// node mock/mock-gitlab.js   ->  http://localhost:3181, token "demo-token"
+// node mock/mock-gitlab.js   ->  http://localhost:3181, token "glpat-demo-token-local-only"
 const http = require('http');
 const PORT = process.env.MOCK_PORT || 3181;
 const BASE = `http://localhost:${PORT}`;
-const TOKEN = 'demo-token';
+const TOKEN = 'glpat-demo-token-local-only';
 const people = { ann: { name: 'Ann Lee', username: 'ann' }, raj: { name: 'Raj Patel', username: 'raj' }, sam: { name: 'Sam Cole', username: 'sam' }, bot: { name: 'GitLab Bot', username: 'bot' } };
 
 const mk = (iid, title, parent, o = {}) => ({
@@ -39,10 +39,16 @@ http.createServer((req, res) => {
   const u = new URL(req.url, BASE); const p = u.pathname.replace(/^\/api\/v4/, '');
   res.setHeader('content-type', 'application/json');
   const send = (o, s = 200) => { res.statusCode = s; res.end(JSON.stringify(o)); };
-  if (req.headers['private-token'] !== TOKEN) return send({ message: '401 Unauthorized' }, 401);
+  const bearer = req.headers.authorization === `Bearer ${TOKEN}`;
+  const authed = req.headers['private-token'] === TOKEN || bearer;
   let m;
+  if (p === '/metadata' || p === '/version') return send({ version: '17.0.0-mock', revision: 'mock', enterprise: true, plan: 'ultimate' });
+  if (!authed) return send({ message: '401 Unauthorized' }, 401);
+  if (p === '/personal_access_tokens/self') {
+    const soon = new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10);
+    return send({ id: 1, name: 'gitlab-query demo', revoked: false, created_at: '2026-01-01T00:00:00Z', scopes: ['read_api', 'read_user'], user_id: 1, active: true, expires_at: soon });
+  }
   if (p === '/user') return send({ ...people.ann, id: 1 });
-  if (p === '/version') return send({ version: '17.0.0-mock' });
   if ((m = p.match(/^\/groups\/[^/]+\/epics\/(\d+)$/))) { const e = epics.find((x) => x.iid == m[1]); return e ? send(e) : send({ message: '404 Not found' }, 404); }
   if ((m = p.match(/^\/groups\/[^/]+\/epics\/(\d+)\/epics$/))) return send(epics.filter((x) => x.parent_iid == m[1]));
   if ((m = p.match(/^\/groups\/[^/]+\/epics\/(\d+)\/notes$/))) return send(notes[m[1]] || []);
