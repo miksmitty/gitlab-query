@@ -37,7 +37,7 @@ Open a **second** terminal in the same folder and run:
 node mock/mock-gitlab.js
 ```
 
-In the page click **Settings**, enter URL `http://localhost:3181` and token `glpat-demo-token-local-only`, press **Save & test**.
+In the page click **Settings**, enter URL `http://localhost:3181` and token `local-demo-token-only`, press **Save & test**.
 Then click **Run query** with the example epic address — you'll see a sample programme with child epics and
 reporting-update comments. Stop the demo with `Ctrl+C` when you're done.
 

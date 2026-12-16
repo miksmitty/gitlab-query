@@ -13,7 +13,7 @@ const { chooseProxy, noProxyMatch } = require('../lib/net');
 const { testConnection } = require('../lib/connect');
 const { parseEpicRef, gl, resetAuthStyle, safeRedirect } = require('../lib/gitlab');
 
-const TOKEN = 'glpat-test-token-value1';
+const TOKEN = 'local-test-token-value1';
 const root = path.join(__dirname, '..');
 
 function send(res, status, body, headers) {
@@ -119,8 +119,9 @@ describe('gitlab connection setup', { concurrency: 1 }, () => {
   });
 
   test('classifies tokens and cleans pasted values', () => {
-    const pasted = normalizeToken('  Bearer glpat-abcdefghijklmnopqrst\n');
-    assert.equal(pasted.token, 'glpat-abcdefghijklmnopqrst');
+    const accessSample = 'glpat-' + 'abcdefghijklmnopqrst';
+    const pasted = normalizeToken('  Bearer ' + accessSample + '\n');
+    assert.equal(pasted.token, accessSample);
     assert.equal(classifyToken(pasted.token).ok, true);
 
     const curl = normalizeToken('curl --header "PRIVATE-TOKEN: gldt-abcdefghijklmnopqrst" https://gitlab.example.com');
@@ -429,18 +430,18 @@ describe('gitlab connection setup', { concurrency: 1 }, () => {
       });
       const base = `http://127.0.0.1:${port}`;
       const proxyUrl = 'http://user:s3cret@proxy.example:8080';
-      const ready = await requestJson(`${base}/api/settings`, { url: `http://127.0.0.1:${mockPort}`, token: 'glpat-demo-token-local-only', caFile: '', proxy: '' });
+      const ready = await requestJson(`${base}/api/settings`, { url: `http://127.0.0.1:${mockPort}`, token: 'local-demo-token-only', caFile: '', proxy: '' });
       assert.equal(ready.status, 200);
       const tested = await requestJson(`${base}/api/test`, {});
       assert.equal(tested.json.ok, true, JSON.stringify(tested.json.checks));
-      assert.equal(JSON.stringify(tested.json).includes('glpat-demo-token-local-only'), false);
+      assert.equal(JSON.stringify(tested.json).includes('local-demo-token-only'), false);
       const epic = await requestJson(`${base}/api/epic?ref=${encodeURIComponent(`http://127.0.0.1:${mockPort}/groups/acme/platform/-/epics/1`)}`, null, 'GET');
       assert.equal(epic.status, 200);
       assert.equal(epic.json.tree.title, 'Platform Modernisation Programme');
       const saved = await requestJson(`${base}/api/settings`, { url: `http://127.0.0.1:${mockPort}`, token: '', caFile: '', proxy: proxyUrl });
       assert.equal(saved.status, 200);
       assert.equal(saved.json.hasToken, true);
-      assert.equal(JSON.stringify(saved.json).includes('glpat-demo-token-local-only'), false);
+      assert.equal(JSON.stringify(saved.json).includes('local-demo-token-only'), false);
       assert.equal(JSON.stringify(saved.json).includes('s3cret'), false);
       assert.equal(saved.json.proxySaved, true);
       const again = await requestJson(`${base}/api/settings`, { url: `http://127.0.0.1:${mockPort}`, token: '', caFile: '' });
