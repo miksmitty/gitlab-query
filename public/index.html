@@ -27,6 +27,14 @@
   button.ghost { background:#fff; border:1px solid var(--line); padding:6px 12px; border-radius:6px; cursor:pointer; font:inherit; }
   button:disabled { opacity:.5; cursor:wait; }
   .err { background:#fdecec; border:1px solid #f3b8b8; color:#8a1f1f; padding:10px 12px; border-radius:6px; margin-bottom:12px; white-space:pre-wrap; }
+  details.adv { margin-top:10px; }
+  details.adv summary { cursor:pointer; color:var(--mute); font-size:13px; }
+  .checks { list-style:none; padding:0; margin:10px 0 0; }
+  .checks li { padding:6px 10px; border-left:3px solid var(--line); margin:6px 0; background:#fafbfc; border-radius:0 6px 6px 0; }
+  .checks li.ok { border-color:var(--ok); }
+  .checks li.warn { border-color:var(--warn); background:#fff8f0; }
+  .checks li.fail { border-color:#c23434; background:#fdecec; }
+  .checks .fix { display:block; margin-top:2px; }
   .note { color:var(--mute); font-size:12px; }
   .summary { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
   .summary .grow { flex:1; min-width:180px; }
@@ -69,12 +77,25 @@
 
   <section id="settings" class="card hidden">
     <div class="row">
-      <div style="flex:2"><label>GitLab URL</label><input type="text" id="sUrl" placeholder="https://gitlab.example.com"></div>
-      <div style="flex:2"><label>Personal access token (read_api scope) <span id="tokState"></span></label><input type="password" id="sToken" placeholder="leave blank to keep the saved token" autocomplete="off"></div>
-      <div style="flex:0"><button class="primary" id="saveSettings">Save &amp; test</button></div>
+      <div style="flex:2"><label>GitLab URL</label><input type="text" id="sUrl" placeholder="https://gitlab.mycompany.com" spellcheck="false"></div>
+      <div style="flex:2"><label>Personal access token <span id="tokState"></span></label><input type="password" id="sToken" placeholder="glpat-…  (leave blank to keep the saved token)" autocomplete="new-password" spellcheck="false" autocapitalize="off"></div>
     </div>
-    <p class="note">Saved to a private <code>.env</code> file on this machine; the token never goes to the browser after saving and is only sent to the URL above.</p>
-    <div id="testResult" class="note"></div>
+    <p class="note">In GitLab: avatar → Edit profile → Access tokens. Enable <b>read_api</b>. Enable <b>read_user</b> only if you want your name shown. The token is stored in a private <code>.env</code> file and is sent only to the host above — not to a sign-in page on another site.</p>
+    <details class="adv" id="netOpts">
+      <summary>Company network — proxy or certificate</summary>
+      <div class="row" style="margin-top:8px">
+        <div style="flex:2"><label>Proxy URL <span id="proxyState"></span></label><input type="text" id="sProxy" placeholder="http://proxy.company.com:8080" spellcheck="false"></div>
+        <div style="flex:2"><label>Company CA certificate file</label><input type="text" id="sCa" placeholder="/path/to/company-ca.pem" spellcheck="false"></div>
+      </div>
+      <label style="display:inline-flex;gap:6px;align-items:center;margin-top:8px;color:var(--ink);font-size:13px"><input type="checkbox" id="sDirect"> Connect directly (don’t use a proxy)</label>
+      <p class="note" id="proxyHint"></p>
+    </details>
+    <div class="row" style="margin-top:10px">
+      <div style="flex:0"><button class="primary" id="saveSettings" type="button">Save &amp; test</button></div>
+      <div style="flex:0"><button class="ghost" id="testOnly" type="button">Test only</button></div>
+      <div style="flex:0"><button class="ghost hidden" id="saveAnyway" type="button">Save anyway</button></div>
+    </div>
+    <div id="testResult"></div>
   </section>
 
   <div class="tabs">
@@ -273,25 +294,78 @@ function exportAs(fmt) {
 }
 
 // --- actions -----------------------------------------------------------------------------
+function settingsBody() {
+  const body = { url: $('sUrl').value, token: $('sToken').value, caFile: $('sCa').value.trim() };
+  if ($('sDirect').checked) body.proxy = 'direct';
+  else if ($('sProxy').value.trim()) body.proxy = $('sProxy').value.trim();
+  else if (config.proxy || config.direct) body.proxy = ''; // cleared a visible proxy, or turned off “connect directly”
+  return body;
+}
+function renderChecks(test) {
+  if (!test) { $('testResult').innerHTML = ''; return; }
+  const mark = { ok: '✓', warn: '!', fail: '✗' };
+  const items = (test.checks || []).map((c) => `<li class="${esc(c.status)}"><b>${mark[c.status] || '•'} ${esc(c.title)}</b>${c.detail ? `<div>${esc(c.detail)}</div>` : ''}${c.fix ? `<span class="fix">${esc(c.fix)}</span>` : ''}</li>`).join('');
+  $('testResult').innerHTML = `<p><b>${esc(test.summary || '')}</b></p><ul class="checks">${items}</ul>${test.ok ? '' : '<p class="note">Nothing was saved.</p>'}`;
+}
 async function loadConfig() {
   config = await api('config');
   $('conn').textContent = config.url ? `${config.url}${config.hasToken ? '' : ' (no token)'}` : 'not connected';
-  const isDemo = /^https?:\/\/localhost:3181$/.test(config.url);
+  const isDemo = /^https?:\/\/(?:localhost|127\.0\.0\.1):3181$/.test(config.url);
   const example = isDemo ? `${config.url}/groups/acme/platform/-/epics/1` : `${config.url || 'https://gitlab.example.com'}/groups/my-group/-/epics/12`;
   $('ref').placeholder = example;
   if (isDemo && !$('ref').value) $('ref').value = example; // demo data: start with a working query
-  $('sUrl').value = config.url; $('tokState').textContent = config.hasToken ? '(saved)' : '(not set)';
+  $('sUrl').value = config.url || '';
+  $('sCa').value = config.caFile || '';
+  $('sDirect').checked = !!config.direct;
+  $('sProxy').value = config.proxy || '';
+  $('sProxy').disabled = !!config.direct;
+  $('tokState').textContent = config.hasToken ? '(saved)' : '(not set)';
+  $('proxyState').textContent = config.proxySaved ? '(saved)' : '';
+  if (config.proxySaved && !config.proxy) $('sProxy').placeholder = `saved: ${config.proxyDisplay} — leave blank to keep it`;
+  const hints = [];
+  if (config.envProxy && !config.direct) hints.push(`Environment proxy ${config.envProxy} is used when the proxy field is blank.`);
+  if (config.proxySaved && config.proxyDisplay && !config.proxy) hints.push('A username is saved with the proxy. Leave the field blank to keep it, including its password.');
+  $('proxyHint').textContent = hints.join(' ');
+  if (config.proxySaved || config.caFile || config.direct || config.envProxy) $('netOpts').open = true;
   if (!config.url || !config.hasToken) $('settings').classList.remove('hidden');
 }
+$('sDirect').onchange = () => { $('sProxy').disabled = $('sDirect').checked; };
 $('settingsBtn').onclick = () => $('settings').classList.toggle('hidden');
-$('saveSettings').onclick = async () => {
-  showError(); $('testResult').textContent = 'Saving…';
+async function runSetup(save) {
+  showError();
+  $('saveAnyway').classList.add('hidden');
+  $('testResult').innerHTML = '<p class="note">Testing the connection…</p>';
+  $('saveSettings').disabled = true; $('testOnly').disabled = true;
+  const body = settingsBody();
   try {
-    await api('settings', { method: 'POST', body: JSON.stringify({ url: $('sUrl').value, token: $('sToken').value }) });
-    $('sToken').value = ''; await loadConfig();
-    const t = await api('test');
-    $('testResult').textContent = `✓ Connected as ${t.user} (@${t.username})${t.version ? ', GitLab ' + t.version : ''}`;
-  } catch (e) { $('testResult').textContent = ''; showError(e); }
+    const test = await api('test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (test.url) $('sUrl').value = test.url;
+    renderChecks(test);
+    if ((test.checks || []).some((c) => /certificate|proxy|CA/i.test(`${c.title} ${c.fix}`))) $('netOpts').open = true;
+    if (save && test.ok) {
+      const savedBody = settingsBody();
+      savedBody.url = test.url || savedBody.url;
+      await api('settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(savedBody) });
+      $('sToken').value = '';
+      $('sProxy').value = '';
+      await loadConfig();
+      if (test.user) $('conn').textContent = `${config.url} · ${test.user}`;
+      $('testResult').insertAdjacentHTML('beforeend', '<p class="note">Saved on this machine.</p>');
+    } else if (save && !test.ok) $('saveAnyway').classList.remove('hidden');
+  } catch (e) { $('testResult').innerHTML = ''; showError(e); }
+  $('saveSettings').disabled = false; $('testOnly').disabled = false;
+}
+$('saveSettings').onclick = () => runSetup(true);
+$('testOnly').onclick = () => runSetup(false);
+$('saveAnyway').onclick = async () => {
+  showError();
+  try {
+    await api('settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settingsBody()) });
+    $('sToken').value = '';
+    $('saveAnyway').classList.add('hidden');
+    await loadConfig();
+    $('testResult').insertAdjacentHTML('beforeend', '<p class="note">Saved anyway. Queries will use these settings.</p>');
+  } catch (e) { showError(e); }
 };
 document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));

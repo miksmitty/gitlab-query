@@ -37,21 +37,25 @@ Open a **second** terminal in the same folder and run:
 node mock/mock-gitlab.js
 ```
 
-In the page click **Settings**, enter URL `http://localhost:3181` and token `demo-token`, press **Save & test**.
+In the page click **Settings**, enter URL `http://localhost:3181` and token `glpat-demo-token-local-only`, press **Save & test**.
 Then click **Run query** with the example epic address — you'll see a sample programme with child epics and
 reporting-update comments. Stop the demo with `Ctrl+C` when you're done.
 
 ## 4. Connect to your real GitLab
 
 1. In GitLab: click your avatar → **Edit profile** → **Access tokens** → **Add new token**.
-   Name it `gitlab-query`, tick only **`read_api`**, set an expiry, create it, and **copy the token now**
-   (GitLab shows it once).
+   Name it `gitlab-query`, tick **`read_api`**, and tick **`read_user`** only if you want the page to show
+   your name. Set an expiry, create it, and **copy the token now** (GitLab shows it once). It usually starts
+   with `glpat-`. Deploy tokens, runner tokens, and pipeline trigger tokens will not work.
 2. In the gitlab-query page: **Settings** → enter your GitLab address (e.g. `https://gitlab.mycompany.com`,
    just the site, no path) → paste the token → **Save & test**.
-   You should see `✓ Connected as <your name>`.
+   The page runs a checklist: address, token type, network, certificate, scopes, and expiry.
+   You should see `Connected as <your name>`. Warnings (amber) still save; a failure does not, until you
+   choose **Save anyway**.
 
 The settings are stored in a file called `.env` next to `server.js` (it is excluded from git, so it can't be
-uploaded by accident). The token is only ever sent to the GitLab address you entered.
+uploaded by accident). The token is only sent to the GitLab host you entered. If that host redirects to a
+sign-in page on another site, the token is not sent there.
 
 ## 5. Run a query
 
@@ -77,21 +81,22 @@ Use **Export…** on the results to save the report.
 |---|---|
 | `command not found: node` / `needs Node.js 18` | Install Node LTS from nodejs.org, open a new terminal. |
 | `Port 3180 is already in use` | It's already running — open <http://localhost:3180>. Or stop the other copy (`Ctrl+C` in its terminal). |
-| `Couldn't reach https://…` | Wrong address, VPN not connected, or your network needs a proxy/internal certificate — see below. |
-| `GitLab 401 … token rejected` | Token wrong, expired or revoked. Create a new one and save it in Settings. |
-| `GitLab 403 … needs read_api` | The token was created without the `read_api` scope. |
+| Couldn't find the host / timed out | Connect the VPN. Company GitLab names often resolve only there. |
+| Certificate is not trusted | The network is intercepting HTTPS. Ask IT for the company CA file and set its path under **Settings → Company network**. |
+| A sign-in page answered | The address is behind single sign-on, or it is not the GitLab API. Use the site root. Ask IT whether `/api/v4` accepts a personal access token. The token was not sent to the sign-in site. |
+| Token was rejected | Wrong, expired, revoked, or only part of it was copied. Create a new one. Check it belongs to this GitLab, not gitlab.com. |
+| Missing `read_api` / cannot use this deploy (or runner, trigger, feed) token | Create a personal access token with **read_api**. Those other token types cannot call the API. |
+| Free plan | Epics need Premium or Ultimate. Point Settings at the GitLab that hosts your epics. |
 | `GitLab 404 … not found, or no access` | Check the epic address, and that your account can open that epic in GitLab. A child epic in another group you can't see shows an error on that child only. |
 | `That address is on …, not the configured GitLab` | The pasted address is on a different GitLab than the one in Settings. |
 | Page shows no comments | Untick filters; system notes are hidden unless you tick *Include system notes*. |
 
-**Company network?** Start it with these (only the ones you need):
+**Company network.** Open **Settings → Company network** and fill in only what the test asks for:
 
-```bash
-# outbound proxy
-NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://proxy.example.com:8080 node server.js
-# internal certificate authority (self-signed / corporate HTTPS)
-NODE_EXTRA_CA_CERTS=/path/to/company-ca.pem node server.js
-```
+- **Proxy URL** — `http://proxy.company.com:8080`. A username and password can be included (`http://user:password@proxy.company.com:8080`); the password stays in `.env` and is not shown again. Leave the field blank to keep using `HTTPS_PROXY` / `HTTP_PROXY` from the environment. **Connect directly** ignores the proxy (use this when the VPN reaches GitLab and the proxy does not). Hosts in `NO_PROXY` are also contacted directly. `localhost` is always direct unless you type a proxy.
+- **Company CA certificate** — path to a PEM file (it should contain `-----BEGIN CERTIFICATE-----`). You can instead start the tool with `NODE_EXTRA_CA_CERTS=/path/to/company-ca.pem`.
+
+The same proxy and CA are used for epic queries, not only for the connection test. SOCKS proxies are not supported.
 
 ## Notes
 

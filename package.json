@@ -6,6 +6,7 @@
   "engines": { "node": ">=18" },
   "scripts": {
     "start": "node server.js",
-    "mock": "node mock/mock-gitlab.js"
+    "mock": "node mock/mock-gitlab.js",
+    "test": "node --test"
   }
 }
