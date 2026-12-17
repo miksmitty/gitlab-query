@@ -208,6 +208,7 @@ function renderEpic(n, root, newestFirst) {
   if (n.error) body += `<div class="err">${esc(n.error)}</div>`;
   if (n.notesError) body += `<div class="err">Comments: ${esc(n.notesError)}</div>`;
   if (n.childrenError) body += `<div class="err">Child epics: ${esc(n.childrenError)}</div>`;
+  if (n.childrenError) body += `<div class="err">Child epics: ${esc(n.childrenError)}</div>`;
   if (n.notes) {
     body += `<div class="note" style="margin-top:8px">${notes.length} comment${notes.length === 1 ? '' : 's'}${filterText ? ' matching' : ''}</div>`;
     body += ordered.map((c) => `<div class="comment${c.system ? ' system' : ''}"><div class="who"><b>${esc(c.author?.name || 'unknown')}</b> · ${esc(fmtDate(c.created_at))}</div><div class="md">${hl(md(c.body))}</div></div>`).join('');

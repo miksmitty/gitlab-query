@@ -12,7 +12,7 @@ const { HttpError, gl, parseEpicRef } = require('./lib/gitlab');
 const { lookupEpic, lookupEpics, groupSegment } = require('./lib/epic-lookup');
 const { testConnection } = require('./lib/connect');
 const { loadSettings, writeSettings, applyBody } = require('./lib/settings');
-const { assertDestination } = require('./lib/destinations');
+const { screenTarget } = require('./lib/destinations');
 const { chooseProxy, redactProxy, proxyHasPassword } = require('./lib/net');
 
 const PORT = process.env.PORT !== undefined && process.env.PORT !== '' ? Number(process.env.PORT) : 3180;
@@ -69,25 +69,21 @@ function slimEpic(epic) {
 }
 
 async function getNotes(groupId, iid, opts) {
-  let notes;
-  try {
-    notes = await gl(`/groups/${groupSegment(groupId)}/epics/${iid}/notes`, { sort: 'asc', order_by: 'created_at' }, { all: true, settings: opts.settings });
-  } catch (err) {
-    // Some GitLab versions only accept the global epic id here.
-    if (err.status === 404 && opts.epicId) {
-      notes = await gl(`/groups/${groupSegment(groupId)}/epics/${opts.epicId}/notes`, { sort: 'asc', order_by: 'created_at' }, { all: true, settings: opts.settings });
-    } else throw err;
-  }
-  return notes
-    .filter((note) => opts.system || !note.system)
-    .filter((note) => !opts.since || note.created_at >= opts.since)
+  const fetchFor = (ref) => gl(`/groups/${groupSegment(groupId)}/epics/${ref}/notes`, { sort: 'asc', order_by: 'created_at' }, { all: true, settings: opts.settings });
+  // GitLab versions differ on whether this takes the epic's id or its number (iid). Try the
+  // number, and use the id if that is not found or returns another epic's comments.
+  let notes = null;
+  try { notes = await fetchFor(iid); }
+  catch (err) { if (err.status !== 404 || !opts.epicId) throw err; }
+  if (!notes || (opts.epicId && notes.some((note) => note.noteable_id && note.noteable_id !== opts.epicId))) notes = await fetchFor(opts.epicId);
+  return keepNotes(notes, opts)
     .map((note) => ({ id: note.id, author: slimUser(note.author), created_at: note.created_at, updated_at: note.updated_at, system: !!note.system, body: note.body || '' }));
 }
 
 function keepNotes(notes, opts) {
   return notes
     .filter((note) => opts.system || !note.system)
-    .filter((note) => !opts.since || note.created_at >= opts.since);
+    .filter((note) => !opts.since || Date.parse(note.created_at) >= Date.parse(opts.since));
 }
 
 async function buildEpic(groupRef, iid, opts, depth, stats, settings) {
@@ -131,13 +127,8 @@ const bool = (value, fallback) => (value == null ? fallback : value === '1' || v
 
 function guardGitlab(gitlabUrl) {
   if (!gitlabUrl) return;
-  let parsed;
-  try { parsed = new URL(gitlabUrl); } catch { throw new HttpError(400, 'Enter the GitLab URL, for example https://gitlab.com.'); }
-  try { assertDestination(parsed); }
-  catch (err) {
-    if (err.code === 'ENOTFOUND' || err.code === 'EAI_AGAIN') return;
-    throw new HttpError(400, err.message);
-  }
+  const blocked = screenTarget(gitlabUrl);
+  if (blocked) throw new HttpError(400, blocked);
 }
 
 function settingsFromBody(saved, body) {
@@ -184,7 +175,7 @@ async function route(req, url) {
     const ref = parseEpicRef(query.ref, base);
     const opts = {
       comments: bool(query.comments, true), system: bool(query.system, false), issues: bool(query.issues, false),
-      children: bool(query.children, true), depth: Math.min(Math.max(Number(query.depth) || 3, 0), 8),
+      children: bool(query.children, true), depth: Math.min(Math.max(Number(query.depth || 3) || 0, 0), 8),
       since: query.since ? new Date(query.since).toISOString() : '',
     };
     const stats = { epics: 0, notes: 0, issues: 0 };
