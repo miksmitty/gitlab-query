@@ -82,7 +82,7 @@ Use **Export…** on the results to save the report.
 | `command not found: node` / `needs Node.js 18` | Install Node LTS from nodejs.org, open a new terminal. |
 | `Port 3180 is already in use` | It's already running — open <http://localhost:3180>. Or stop the other copy (`Ctrl+C` in its terminal). |
 | Couldn't find the host / timed out | Connect the VPN. Company GitLab names often resolve only there. |
-| Certificate is not trusted | The network is intercepting HTTPS. Ask IT for the company CA file and set its path under **Settings → Company network**. |
+| Certificate is not trusted | The network is intercepting HTTPS. Ask IT for the company CA and paste it under **Settings → Company network**. |
 | A sign-in page answered | The address is behind single sign-on, or it is not the GitLab API. Use the site root. Ask IT whether `/api/v4` accepts a personal access token. The token was not sent to the sign-in site. |
 | Token was rejected | Wrong, expired, revoked, or only part of it was copied. Create a new one. Check it belongs to this GitLab, not gitlab.com. |
 | Missing `read_api` / cannot use this deploy (or runner, trigger, feed) token | Create a personal access token with **read_api**. Those other token types cannot call the API. |
@@ -93,8 +93,8 @@ Use **Export…** on the results to save the report.
 
 **Company network.** Open **Settings → Company network** and fill in only what the test asks for:
 
-- **Proxy URL** — `http://proxy.company.com:8080`. A username and password can be included (`http://user:password@proxy.company.com:8080`); the password stays in `.env` and is not shown again. Leave the field blank to keep using `HTTPS_PROXY` / `HTTP_PROXY` from the environment. **Connect directly** ignores the proxy (use this when the VPN reaches GitLab and the proxy does not). Hosts in `NO_PROXY` are also contacted directly. `localhost` is always direct unless you type a proxy.
-- **Company CA certificate** — path to a PEM file (it should contain `-----BEGIN CERTIFICATE-----`). You can instead start the tool with `NODE_EXTRA_CA_CERTS=/path/to/company-ca.pem`.
+- **Proxy URL** — `http://proxy.company.com:8080`. A username and password can be included (`http://user:password@proxy.company.com:8080`); the password stays in `.env` and is not shown again. Leave the field blank to keep a saved proxy, including its password, or to use `HTTPS_PROXY` / `HTTP_PROXY`. Changing the proxy asks for the token again, so the saved token is not sent through a different proxy. **Connect directly** ignores the proxy (use this when the VPN reaches GitLab and the proxy does not). Hosts in `NO_PROXY` are also contacted directly. `localhost` is always direct unless you type a proxy.
+- **Company CA certificate** — paste the PEM text (it contains `-----BEGIN CERTIFICATE-----`), or put the file in the `certs` folder and enter only its file name. A path set in `GITLAB_CA_FILE` before startup is still used. You can also start the tool with `NODE_EXTRA_CA_CERTS=/path/to/company-ca.pem`.
 
 The same proxy and CA are used for epic queries, not only for the connection test. SOCKS proxies are not supported.
 

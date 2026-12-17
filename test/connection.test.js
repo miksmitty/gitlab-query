@@ -156,11 +156,16 @@ describe('gitlab connection setup', { concurrency: 1 }, () => {
 
   test('keeps a saved token and proxy password when the form leaves them blank', () => {
     const current = { url: 'https://gitlab.example.com', token: TOKEN, caFile: '', proxy: 'http://user:s3cret@proxy.example:8080' };
-    const merged = applyBody(current, { url: 'https://gitlab.example.com/groups/acme/-/epics/4', token: '', caFile: '/tmp/ca.pem' });
+    const merged = applyBody(current, { url: 'https://gitlab.example.com/groups/acme/-/epics/4', token: '', caFile: 'company.pem' });
     assert.equal(merged.settings.url, 'https://gitlab.example.com');
     assert.equal(merged.settings.token, TOKEN);
     assert.equal(merged.settings.proxy, current.proxy);
-    assert.equal(merged.settings.caFile, '/tmp/ca.pem');
+    assert.equal(merged.settings.caFile, 'company.pem');
+    assert.match(applyBody(current, { token: '', proxy: 'http://evil.example:8080' }).error, /paste the personal access token again/i);
+    assert.equal(applyBody(current, { token: TOKEN, proxy: 'http://evil.example:8080' }).settings.token, TOKEN);
+    assert.match(applyBody(current, { token: TOKEN, caFile: '/etc/passwd' }).error, /not read/i);
+    const pem = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----';
+    assert.equal(applyBody(current, { token: '', caFile: pem }).settings.caFile, pem);
     assert.match(applyBody(current, { token: 'gldt-abcdefghijklmnopqrst' }).error, /deploy token/);
 
     const file = path.join(os.tmpdir(), `gitlab-query-env-${process.pid}.env`);
@@ -339,7 +344,7 @@ describe('gitlab connection setup', { concurrency: 1 }, () => {
     assert.equal(rejected.tokenSent, false);
     assert.match(rejected.checks.map((item) => `${item.title} ${item.fix}`).join(' '), /not trusted|company CA/i);
 
-    const trusted = await testConnection({ url, token: TOKEN, caFile: cert, proxy: '' });
+    const trusted = await testConnection({ url, token: TOKEN, caFile: fs.readFileSync(cert, 'utf8'), proxy: '' });
     assert.equal(trusted.ok, true, trusted.summary + ' ' + trusted.checks.map((item) => item.detail).join(' | '));
     assert.ok(hits.length > 0);
   });
@@ -373,7 +378,7 @@ describe('gitlab connection setup', { concurrency: 1 }, () => {
     const result = await testConnection({
       url: `https://localhost:${target.address().port}`,
       token: TOKEN,
-      caFile: cert,
+      caFile: fs.readFileSync(cert, 'utf8'),
       proxy: `http://127.0.0.1:${proxy.address().port}`,
     });
     assert.equal(result.ok, true, result.checks.map((item) => `${item.title}: ${item.detail}`).join(' | '));
@@ -440,7 +445,16 @@ describe('gitlab connection setup', { concurrency: 1 }, () => {
       const epic = await requestJson(`${base}/api/epic?ref=${encodeURIComponent(`http://127.0.0.1:${mockPort}/groups/acme/platform/-/epics/1`)}`, null, 'GET');
       assert.equal(epic.status, 200);
       assert.equal(epic.json.tree.title, 'Platform Modernisation Programme');
-      const saved = await requestJson(`${base}/api/settings`, { url: `http://127.0.0.1:${mockPort}`, token: '', caFile: '', proxy: proxyUrl });
+      const blocked = await requestJson(`${base}/api/settings`, { url: `http://127.0.0.1:${mockPort}`, token: '', caFile: '', proxy: proxyUrl });
+      assert.equal(blocked.status, 400);
+      assert.match(blocked.json.error, /paste the personal access token again/i);
+      assert.doesNotMatch(fs.readFileSync(envFile, 'utf8'), /s3cret/);
+      const probed = await requestJson(`${base}/api/test`, { proxy: proxyUrl, token: '', caFile: '' });
+      assert.equal(probed.status, 400);
+      const badCa = await requestJson(`${base}/api/settings`, { url: `http://127.0.0.1:${mockPort}`, token: 'local-demo-token-only', caFile: '/etc/passwd', proxy: '' });
+      assert.equal(badCa.status, 400);
+      assert.match(badCa.json.error, /not read/i);
+      const saved = await requestJson(`${base}/api/settings`, { url: `http://127.0.0.1:${mockPort}`, token: 'local-demo-token-only', caFile: '', proxy: proxyUrl });
       assert.equal(saved.status, 200);
       assert.equal(saved.json.hasToken, true);
       assert.equal(JSON.stringify(saved.json).includes('local-demo-token-only'), false);
@@ -455,6 +469,37 @@ describe('gitlab connection setup', { concurrency: 1 }, () => {
         if (proc.exitCode != null || proc.signalCode != null) return resolve();
         proc.on('exit', () => resolve());
       })));
+      fs.rmSync(envFile, { force: true });
+    }
+  });
+
+  test('a hosted app does not serve the shared settings file', async () => {
+    const envFile = path.join(os.tmpdir(), `gitlab-query-hosted-${process.pid}.env`);
+    fs.writeFileSync(envFile, 'GITLAB_URL="https://gitlab.example.com"\nGITLAB_TOKEN="local-demo-token-only"\nGITLAB_CA_FILE=""\nGITLAB_PROXY=""\n', { mode: 0o600 });
+    const childEnv = { ...process.env, PORT: '0', GITLAB_ENV_FILE: envFile, CURSOR_APP_ID: 'app-test', GITLAB_URL: '', GITLAB_TOKEN: '', GITLAB_CA_FILE: '', GITLAB_PROXY: '' };
+    for (const key of ['GITLAB_URL', 'GITLAB_TOKEN', 'GITLAB_CA_FILE', 'GITLAB_PROXY']) childEnv[key] = '';
+    const child = spawn(process.execPath, ['server.js'], { cwd: root, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+    try {
+      const port = await new Promise((resolve, reject) => {
+        let buf = '';
+        const timer = setTimeout(() => reject(new Error(`server did not start\n${buf}`)), 8000);
+        child.stdout.on('data', (chunk) => {
+          buf += chunk;
+          const match = buf.match(/http:\/\/localhost:(\d+)/);
+          if (match) { clearTimeout(timer); resolve(Number(match[1])); }
+        });
+        child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`server exited ${code}\n${buf}`)); });
+      });
+      const config = await requestJson(`http://127.0.0.1:${port}/api/config`, null, 'GET');
+      assert.equal(config.status, 403);
+      assert.match(config.json.error, /Sign in/);
+      assert.equal(JSON.stringify(config.json).includes('local-demo-token-only'), false);
+    } finally {
+      child.kill();
+      await new Promise((resolve) => {
+        if (child.exitCode != null || child.signalCode != null) return resolve();
+        child.on('exit', () => resolve());
+      });
       fs.rmSync(envFile, { force: true });
     }
   });

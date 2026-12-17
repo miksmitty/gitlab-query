@@ -11,15 +11,15 @@ const path = require('path');
 const { HttpError, gl, parseEpicRef } = require('./lib/gitlab');
 const { lookupEpic, lookupEpics, groupSegment } = require('./lib/epic-lookup');
 const { testConnection } = require('./lib/connect');
-const { loadSettings, writeSettings, applyBody } = require('./lib/settings');
+const { loadSettings, writeSettings, applyBody, noteOperatorCa } = require('./lib/settings');
 const { chooseProxy, redactProxy, proxyHasPassword } = require('./lib/net');
 
 const PORT = process.env.PORT !== undefined && process.env.PORT !== '' ? Number(process.env.PORT) : 3180;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const ENV_KEYS = ['GITLAB_URL', 'GITLAB_TOKEN', 'GITLAB_CA_FILE', 'GITLAB_PROXY'];
+const viewerSettings = new Map();
 
-function configView() {
-  const saved = loadSettings();
+function configView(saved) {
   let envProxy = '';
   try {
     if (saved.proxy !== 'direct') {
@@ -71,11 +71,11 @@ function slimEpic(epic) {
 async function getNotes(groupId, iid, opts) {
   let notes;
   try {
-    notes = await gl(`/groups/${groupSegment(groupId)}/epics/${iid}/notes`, { sort: 'asc', order_by: 'created_at' }, { all: true });
+    notes = await gl(`/groups/${groupSegment(groupId)}/epics/${iid}/notes`, { sort: 'asc', order_by: 'created_at' }, { all: true, settings: opts.settings });
   } catch (err) {
     // Some GitLab versions only accept the global epic id here.
     if (err.status === 404 && opts.epicId) {
-      notes = await gl(`/groups/${groupSegment(groupId)}/epics/${opts.epicId}/notes`, { sort: 'asc', order_by: 'created_at' }, { all: true });
+      notes = await gl(`/groups/${groupSegment(groupId)}/epics/${opts.epicId}/notes`, { sort: 'asc', order_by: 'created_at' }, { all: true, settings: opts.settings });
     } else throw err;
   }
   return notes
@@ -90,8 +90,8 @@ function keepNotes(notes, opts) {
     .filter((note) => !opts.since || note.created_at >= opts.since);
 }
 
-async function buildEpic(groupRef, iid, opts, depth, stats) {
-  const loaded = await lookupEpic(groupRef, iid);
+async function buildEpic(groupRef, iid, opts, depth, stats, settings) {
+  const loaded = await lookupEpic(groupRef, iid, settings);
   const epic = loaded.epic;
   const node = slimEpic(epic);
   stats.epics++;
@@ -101,12 +101,12 @@ async function buildEpic(groupRef, iid, opts, depth, stats) {
       node.notes = keepNotes(loaded.notes, opts);
       stats.notes += node.notes.length;
     } else {
-      tasks.push(getNotes(epic.group_id, epic.iid, { ...opts, epicId: epic.id }).then((notes) => { node.notes = notes; stats.notes += notes.length; })
+      tasks.push(getNotes(epic.group_id, epic.iid, { ...opts, epicId: epic.id, settings }).then((notes) => { node.notes = notes; stats.notes += notes.length; })
         .catch((err) => { node.notes = []; node.notesError = err.message; }));
     }
   }
   if (opts.issues) {
-    tasks.push(gl(`/groups/${groupSegment(epic.group_id)}/epics/${epic.iid}/issues`, {}, { all: true }).then((list) => {
+    tasks.push(gl(`/groups/${groupSegment(epic.group_id)}/epics/${epic.iid}/issues`, {}, { all: true, settings }).then((list) => {
       node.issues = list.map((issue) => ({ iid: issue.iid, title: issue.title, state: issue.state, web_url: issue.web_url, labels: issue.labels || [], assignees: (issue.assignees || []).map(slimUser), due_date: issue.due_date || null, project: (issue.references?.full || '').replace(/#\d+$/, '') }));
       stats.issues += node.issues.length;
     }).catch((err) => { node.issues = []; node.issuesError = err.message; }));
@@ -114,13 +114,13 @@ async function buildEpic(groupRef, iid, opts, depth, stats) {
   let kids = [];
   if (opts.children && depth < opts.depth) {
     if (loaded.children) kids = loaded.children;
-    else tasks.push(gl(`/groups/${groupSegment(epic.group_id)}/epics/${epic.iid}/epics`, {}, { all: true }).then((list) => { kids = list; }).catch((err) => { node.childrenError = err.message; }));
+    else tasks.push(gl(`/groups/${groupSegment(epic.group_id)}/epics/${epic.iid}/epics`, {}, { all: true, settings }).then((list) => { kids = list; }).catch((err) => { node.childrenError = err.message; }));
   }
   await Promise.all(tasks);
   node.children = [];
   if (kids.length) {
     kids.sort((a, b) => a.iid - b.iid);
-    node.children = await pool(kids, 4, (kid) => buildEpic(kid.groupRef || kid.group_id, kid.iid, opts, depth + 1, stats).catch((err) => ({ ...slimEpic(kid), children: [], error: err.message })));
+    node.children = await pool(kids, 4, (kid) => buildEpic(kid.groupRef || kid.group_id, kid.iid, opts, depth + 1, stats, settings).catch((err) => ({ ...slimEpic(kid), children: [], error: err.message })));
   } else if (opts.children && depth >= opts.depth) {
     node.childrenTruncated = true;
   }
@@ -129,33 +129,62 @@ async function buildEpic(groupRef, iid, opts, depth, stats) {
 
 const bool = (value, fallback) => (value == null ? fallback : value === '1' || value === 'true');
 
-function candidateFromBody(body) {
-  const saved = loadSettings();
+function settingsFromBody(saved, body) {
+  const merged = applyBody(saved, {
+    url: body.url != null ? body.url : saved.url,
+    token: body.token,
+    caFile: body.caFile != null ? body.caFile : saved.caFile,
+    ...(Object.prototype.hasOwnProperty.call(body, 'proxy') ? { proxy: body.proxy } : {}),
+  });
+  if (merged.error) throw new HttpError(400, merged.error);
+  return merged.settings;
+}
+
+async function openStore(req) {
+  if (!process.env.CURSOR_APP_ID) {
+    return {
+      current: loadSettings(),
+      save(next) {
+        writeSettings(next);
+        rememberFileSettings();
+      },
+    };
+  }
+  const { getIdentity } = await import('./cursor/identity.js');
+  let identity;
+  try {
+    identity = await getIdentity(req);
+  } catch {
+    throw new HttpError(403, 'Sign in to use GitLab Query.');
+  }
+  if (!identity || !identity.verified || !identity.sub) throw new HttpError(403, 'Sign in to use GitLab Query.');
+  const key = `${identity.stage || 'production'}:${identity.sub}`;
+  if (!viewerSettings.has(key)) viewerSettings.set(key, { url: '', token: '', caFile: '', proxy: '' });
   return {
-    url: body.url != null && String(body.url).trim() ? String(body.url) : saved.url,
-    token: body.token != null && String(body.token).trim() ? String(body.token) : saved.token,
-    caFile: body.caFile != null ? String(body.caFile).trim() : saved.caFile,
-    proxy: Object.prototype.hasOwnProperty.call(body, 'proxy') ? body.proxy : saved.proxy,
+    current: { ...viewerSettings.get(key) },
+    save(next) {
+      viewerSettings.set(key, { url: next.url || '', token: next.token || '', caFile: next.caFile || '', proxy: next.proxy || '' });
+    },
   };
 }
 
 async function route(req, url) {
   const query = Object.fromEntries(url.searchParams);
-  if (url.pathname === '/api/config' && req.method === 'GET') return configView();
+  const store = await openStore(req);
+  if (url.pathname === '/api/config' && req.method === 'GET') return configView(store.current);
   if (url.pathname === '/api/settings' && req.method === 'POST') {
     const body = parseJson(await readBody(req));
-    const merged = applyBody(loadSettings(), body);
+    const merged = applyBody(store.current, body);
     if (merged.error) throw new HttpError(400, merged.error);
-    writeSettings(merged.settings);
-    rememberFileSettings();
-    return configView();
+    store.save(merged.settings);
+    return configView(merged.settings);
   }
   if (url.pathname === '/api/test' && (req.method === 'GET' || req.method === 'POST')) {
     const body = req.method === 'POST' ? parseJson(await readBody(req)) : {};
-    return testConnection(candidateFromBody(body));
+    return testConnection(settingsFromBody(store.current, body));
   }
   if (url.pathname === '/api/epic' && req.method === 'GET') {
-    const { url: base } = loadSettings();
+    const base = store.current.url;
     const ref = parseEpicRef(query.ref, base);
     const opts = {
       comments: bool(query.comments, true), system: bool(query.system, false), issues: bool(query.issues, false),
@@ -163,13 +192,13 @@ async function route(req, url) {
       since: query.since ? new Date(query.since).toISOString() : '',
     };
     const stats = { epics: 0, notes: 0, issues: 0 };
-    const tree = await buildEpic(ref.group, ref.iid, opts, 0, stats);
+    const tree = await buildEpic(ref.group, ref.iid, opts, 0, stats, store.current);
     return { tree, stats, fetched_at: new Date().toISOString() };
   }
   if (url.pathname === '/api/epics' && req.method === 'GET') {
     if (!query.group) throw new HttpError(400, 'Enter a group.');
     const params = { state: query.state || 'opened', search: query.search || undefined, labels: query.labels || undefined, include_descendant_groups: 'true', order_by: 'updated_at', sort: 'desc' };
-    const list = await lookupEpics(query.group, params);
+    const list = await lookupEpics(query.group, params, store.current);
     return { epics: list.map((epic) => ({ iid: epic.iid, group_id: epic.group_id, title: epic.title, state: epic.state, web_url: epic.web_url, labels: epic.labels || [], parent_iid: epic.parent_iid || null, start_date: epic.start_date, due_date: epic.due_date, updated_at: epic.updated_at, group: (epic.web_url.match(/\/groups\/(.+?)\/-\/epics/) || [])[1] || query.group })) };
   }
   throw new HttpError(404, 'Not found');
@@ -237,6 +266,7 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
+noteOperatorCa(loadSettings().caFile);
 server.listen(PORT, '127.0.0.1', () => {
   const actual = server.address().port;
   console.log(`gitlab-query is running — open http://localhost:${actual} in your browser`);
