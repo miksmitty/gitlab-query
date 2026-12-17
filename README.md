@@ -94,7 +94,7 @@ Use **Export…** on the results to save the report.
 **Company network.** Open **Settings → Company network** and fill in only what the test asks for:
 
 - **Proxy URL** — `http://proxy.company.com:8080`. A username and password can be included (`http://user:password@proxy.company.com:8080`); the password stays in `.env` and is not shown again. Leave the field blank to keep a saved proxy, including its password, or to use `HTTPS_PROXY` / `HTTP_PROXY`. Changing the proxy asks for the token again, so the saved token is not sent through a different proxy. **Connect directly** ignores the proxy (use this when the VPN reaches GitLab and the proxy does not). Hosts in `NO_PROXY` are also contacted directly. `localhost` is always direct unless you type a proxy.
-- **Company CA certificate** — paste the PEM text (it contains `-----BEGIN CERTIFICATE-----`), or put the file in the `certs` folder and enter only its file name. A path set in `GITLAB_CA_FILE` before startup is still used. You can also start the tool with `NODE_EXTRA_CA_CERTS=/path/to/company-ca.pem`.
+- **Company CA certificate** — paste the PEM text (it contains `-----BEGIN CERTIFICATE-----`). A file path typed into the form is not read. You can instead start the tool with `GITLAB_CA_FILE` or `NODE_EXTRA_CA_CERTS` pointing at that PEM file.
 
 The same proxy and CA are used for epic queries, not only for the connection test. SOCKS proxies are not supported.
 

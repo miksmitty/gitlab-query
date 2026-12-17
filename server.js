@@ -11,7 +11,8 @@ const path = require('path');
 const { HttpError, gl, parseEpicRef } = require('./lib/gitlab');
 const { lookupEpic, lookupEpics, groupSegment } = require('./lib/epic-lookup');
 const { testConnection } = require('./lib/connect');
-const { loadSettings, writeSettings, applyBody, noteOperatorCa } = require('./lib/settings');
+const { loadSettings, writeSettings, applyBody } = require('./lib/settings');
+const { assertDestination } = require('./lib/destinations');
 const { loadViewerSettings, saveViewerSettings } = require('./lib/db');
 const { chooseProxy, redactProxy, proxyHasPassword } = require('./lib/net');
 
@@ -32,7 +33,7 @@ function configView(saved) {
   return {
     url: saved.url,
     hasToken: !!saved.token,
-    caFile: saved.caFile || '',
+    caFile: String(saved.caFile || '').includes('-----BEGIN CERTIFICATE-----') ? saved.caFile : '',
     direct: saved.proxy === 'direct',
     // A proxy password stays in .env. The field is left blank so a later save cannot drop it.
     proxy: savedProxy && !proxyHasPassword(saved.proxy) ? saved.proxy : '',
@@ -129,6 +130,17 @@ async function buildEpic(groupRef, iid, opts, depth, stats, settings) {
 
 const bool = (value, fallback) => (value == null ? fallback : value === '1' || value === 'true');
 
+function guardGitlab(gitlabUrl) {
+  if (!gitlabUrl) return;
+  let parsed;
+  try { parsed = new URL(gitlabUrl); } catch { throw new HttpError(400, 'Enter the GitLab URL, for example https://gitlab.com.'); }
+  try { assertDestination(parsed); }
+  catch (err) {
+    if (err.code === 'ENOTFOUND' || err.code === 'EAI_AGAIN') return;
+    throw new HttpError(400, err.message);
+  }
+}
+
 function settingsFromBody(saved, body) {
   const merged = applyBody(saved, {
     url: body.url != null ? body.url : saved.url,
@@ -178,10 +190,13 @@ async function route(req, url) {
   }
   if (url.pathname === '/api/test' && (req.method === 'GET' || req.method === 'POST')) {
     const body = req.method === 'POST' ? parseJson(await readBody(req)) : {};
-    return testConnection(settingsFromBody(store.current, body));
+    const candidate = settingsFromBody(store.current, body);
+    guardGitlab(candidate.url);
+    return testConnection(candidate);
   }
   if (url.pathname === '/api/epic' && req.method === 'GET') {
     const base = store.current.url;
+    guardGitlab(base);
     const ref = parseEpicRef(query.ref, base);
     const opts = {
       comments: bool(query.comments, true), system: bool(query.system, false), issues: bool(query.issues, false),
@@ -193,6 +208,7 @@ async function route(req, url) {
     return { tree, stats, fetched_at: new Date().toISOString() };
   }
   if (url.pathname === '/api/epics' && req.method === 'GET') {
+    guardGitlab(store.current.url);
     if (!query.group) throw new HttpError(400, 'Enter a group.');
     const params = { state: query.state || 'opened', search: query.search || undefined, labels: query.labels || undefined, include_descendant_groups: 'true', order_by: 'updated_at', sort: 'desc' };
     const list = await lookupEpics(query.group, params, store.current);
@@ -263,7 +279,6 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
-noteOperatorCa(loadSettings().caFile);
 server.listen(PORT, '127.0.0.1', () => {
   const actual = server.address().port;
   console.log(`gitlab-query is running — open http://localhost:${actual} in your browser`);

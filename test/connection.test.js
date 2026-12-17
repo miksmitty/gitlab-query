@@ -156,11 +156,12 @@ describe('gitlab connection setup', { concurrency: 1 }, () => {
 
   test('keeps a saved token and proxy password when the form leaves them blank', () => {
     const current = { url: 'https://gitlab.example.com', token: TOKEN, caFile: '', proxy: 'http://user:s3cret@proxy.example:8080' };
-    const merged = applyBody(current, { url: 'https://gitlab.example.com/groups/acme/-/epics/4', token: '', caFile: 'company.pem' });
+    const merged = applyBody(current, { url: 'https://gitlab.example.com/groups/acme/-/epics/4', token: '', caFile: '' });
     assert.equal(merged.settings.url, 'https://gitlab.example.com');
     assert.equal(merged.settings.token, TOKEN);
     assert.equal(merged.settings.proxy, current.proxy);
-    assert.equal(merged.settings.caFile, 'company.pem');
+    assert.equal(merged.settings.caFile, '');
+    assert.match(applyBody(current, { token: TOKEN, caFile: 'company.pem' }).error, /not read/i);
     assert.match(applyBody(current, { token: '', proxy: 'http://evil.example:8080' }).error, /paste the personal access token again/i);
     assert.equal(applyBody(current, { token: TOKEN, proxy: 'http://evil.example:8080' }).settings.token, TOKEN);
     assert.match(applyBody(current, { token: TOKEN, caFile: '/etc/passwd' }).error, /not read/i);

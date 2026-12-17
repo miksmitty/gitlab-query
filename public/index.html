@@ -85,10 +85,10 @@
       <summary>Company network — proxy or certificate</summary>
       <div class="row" style="margin-top:8px">
         <div style="flex:2"><label>Proxy URL <span id="proxyState"></span></label><input type="text" id="sProxy" placeholder="http://proxy.company.com:8080" spellcheck="false"></div>
-        <div style="flex:2"><label>Company CA certificate</label><input type="text" id="sCa" placeholder="paste the PEM, or a file name in certs/" spellcheck="false"></div>
+        <div style="flex:2"><label>Company CA certificate</label><input type="text" id="sCa" placeholder="paste the PEM text" spellcheck="false"></div>
       </div>
       <label style="display:inline-flex;gap:6px;align-items:center;margin-top:8px;color:var(--ink);font-size:13px"><input type="checkbox" id="sDirect"> Connect directly (don’t use a proxy)</label>
-      <p class="note">Paste the token again when you change the proxy. For the CA, paste the certificate text (it starts with -----BEGIN CERTIFICATE-----) or a file name from the certs folder.</p>
+      <p class="note">Paste the token again when you change the proxy. For the CA, paste the certificate text (it starts with -----BEGIN CERTIFICATE-----).</p>
       <p class="note" id="proxyHint"></p>
     </details>
     <div class="row" style="margin-top:10px">
