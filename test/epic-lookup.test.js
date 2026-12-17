@@ -22,10 +22,13 @@ function listen(handler) {
   });
 }
 
-test('a visible epic that 404s on the epics API is read as a work item', async () => {
-  const fake = await listen((req, res) => {
-    if (req.url.includes('/epics/')) return send(res, 404, { message: '404 Not found' });
-    if (req.url !== '/api/v4/graphql') return send(res, 404, { message: '404 Not found' });
+function workItemServer(graphqlPath) {
+  const seen = [];
+  return listen((req, res) => {
+    const path = req.url.split('?')[0];
+    seen.push(path);
+    if (path.includes('/epics/')) return send(res, 404, { message: '404 Not found' });
+    if (path !== graphqlPath) return send(res, 404, { message: '404 Not found' });
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', () => {
@@ -38,13 +41,33 @@ test('a visible epic that 404s on the epics API is read as a work item', async (
       }
       return send(res, 200, { errors: [{ message: 'error' }] });
     });
-  });
+  }).then((fake) => Object.assign(fake, { seen }));
+}
+
+test('a visible epic that 404s on the epics API is read as a work item', async () => {
+  const fake = await workItemServer('/api/graphql');
   try {
     const loaded = await lookupEpic('acme/platform', 3, { url: fake.url, token: 'local-test-token-value1', caFile: '', proxy: '' });
     assert.equal(loaded.via, 'work-item');
     assert.equal(loaded.epic.title, 'Platform programme');
     assert.equal(loaded.epic.state, 'opened');
     assert.equal(loaded.epic.group_id, 7);
+    assert.ok(fake.seen.includes('/api/graphql'));
+    assert.equal(fake.seen.includes('/api/v4/graphql'), false);
+  } finally {
+    await fake.close();
+  }
+});
+
+test('work item lookup keeps a GitLab deployment prefix on /api/graphql', async () => {
+  const fake = await workItemServer('/gitlab/api/graphql');
+  try {
+    const loaded = await lookupEpic('acme/platform', 3, { url: `${fake.url}/gitlab`, token: 'local-test-token-value1', caFile: '', proxy: '' });
+    assert.equal(loaded.via, 'work-item');
+    assert.equal(loaded.epic.title, 'Platform programme');
+    assert.ok(fake.seen.includes('/gitlab/api/graphql'));
+    assert.equal(fake.seen.includes('/gitlab/api/v4/graphql'), false);
+    assert.equal(fake.seen.includes('/api/graphql'), false);
   } finally {
     await fake.close();
   }
