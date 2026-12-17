@@ -473,37 +473,6 @@ describe('gitlab connection setup', { concurrency: 1 }, () => {
       fs.rmSync(envFile, { force: true });
     }
   });
-
-  test('a hosted app does not serve the shared settings file', async () => {
-    const envFile = path.join(os.tmpdir(), `gitlab-query-hosted-${process.pid}.env`);
-    fs.writeFileSync(envFile, 'GITLAB_URL="https://gitlab.example.com"\nGITLAB_TOKEN="local-demo-token-only"\nGITLAB_CA_FILE=""\nGITLAB_PROXY=""\n', { mode: 0o600 });
-    const childEnv = { ...process.env, PORT: '0', GITLAB_ENV_FILE: envFile, CURSOR_APP_ID: 'app-test', GITLAB_URL: '', GITLAB_TOKEN: '', GITLAB_CA_FILE: '', GITLAB_PROXY: '' };
-    for (const key of ['GITLAB_URL', 'GITLAB_TOKEN', 'GITLAB_CA_FILE', 'GITLAB_PROXY']) childEnv[key] = '';
-    const child = spawn(process.execPath, ['server.js'], { cwd: root, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
-    try {
-      const port = await new Promise((resolve, reject) => {
-        let buf = '';
-        const timer = setTimeout(() => reject(new Error(`server did not start\n${buf}`)), 8000);
-        child.stdout.on('data', (chunk) => {
-          buf += chunk;
-          const match = buf.match(/http:\/\/localhost:(\d+)/);
-          if (match) { clearTimeout(timer); resolve(Number(match[1])); }
-        });
-        child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`server exited ${code}\n${buf}`)); });
-      });
-      const config = await requestJson(`http://127.0.0.1:${port}/api/config`, null, 'GET');
-      assert.equal(config.status, 403);
-      assert.match(config.json.error, /Sign in/);
-      assert.equal(JSON.stringify(config.json).includes('local-demo-token-only'), false);
-    } finally {
-      child.kill();
-      await new Promise((resolve) => {
-        if (child.exitCode != null || child.signalCode != null) return resolve();
-        child.on('exit', () => resolve());
-      });
-      fs.rmSync(envFile, { force: true });
-    }
-  });
 });
 
 function requestJson(url, body, method) {

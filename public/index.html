@@ -13,7 +13,7 @@
   header .conn { margin-left:auto; color:var(--mute); font-size:12px; }
   main { max-width:1100px; margin:0 auto; padding:18px 20px 60px; }
   .tabs { display:flex; gap:4px; margin-bottom:12px; }
-  .tabs button { border:1px solid var(--line); background:#fff; padding:6px 14px; border-radius:6px; cursor:pointer; }
+  .tabs button { border:1px solid var(--line); background:#fff; padding:6px 14px; border-radius:6px; }
   .tabs button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
   .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; margin-bottom:12px; }
   label { font-size:12px; color:var(--mute); display:block; margin-bottom:2px; }
@@ -23,12 +23,12 @@
   .opts { display:flex; gap:16px; flex-wrap:wrap; margin-top:10px; align-items:center; }
   .opts label { display:inline-flex; gap:5px; align-items:center; color:var(--ink); font-size:13px; margin:0; }
   .opts input[type=number] { width:56px; }
-  button.primary { background:var(--accent); color:#fff; border:0; padding:8px 18px; border-radius:6px; cursor:pointer; font:inherit; }
-  button.ghost { background:#fff; border:1px solid var(--line); padding:6px 12px; border-radius:6px; cursor:pointer; font:inherit; }
-  button:disabled { opacity:.5; cursor:wait; }
+  button.primary { background:var(--accent); color:#fff; border:0; padding:8px 18px; border-radius:6px; font:inherit; }
+  button.ghost { background:#fff; border:1px solid var(--line); padding:6px 12px; border-radius:6px; font:inherit; }
+  button:disabled { opacity:.5; }
   .err { background:#fdecec; border:1px solid #f3b8b8; color:#8a1f1f; padding:10px 12px; border-radius:6px; margin-bottom:12px; white-space:pre-wrap; }
   details.adv { margin-top:10px; }
-  details.adv summary { cursor:pointer; color:var(--mute); font-size:13px; }
+  details.adv summary { color:var(--mute); font-size:13px; }
   .checks { list-style:none; padding:0; margin:10px 0 0; }
   .checks li { padding:6px 10px; border-left:3px solid var(--line); margin:6px 0; background:#fafbfc; border-radius:0 6px 6px 0; }
   .checks li.ok { border-color:var(--ok); }
@@ -39,7 +39,7 @@
   .summary { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
   .summary .grow { flex:1; min-width:180px; }
   .epic { border:1px solid var(--line); border-radius:8px; background:#fff; margin:8px 0; }
-  .epic > summary { padding:9px 12px; cursor:pointer; list-style:none; display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
+  .epic > summary { padding:9px 12px; list-style:none; display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
   .epic > summary::-webkit-details-marker { display:none; }
   .epic > summary::before { content:"▸"; color:var(--mute); width:10px; }
   .epic[open] > summary::before { content:"▾"; }
@@ -204,7 +204,7 @@ function renderEpic(n, root, newestFirst) {
   let body = `<div class="meta">${n.author ? 'by ' + esc(n.author.name) + ' · ' : ''}`
     + `${n.start_date || n.due_date ? esc(fmtDay(n.start_date) || '?') + ' → ' + esc(fmtDay(n.due_date) || '?') + ' · ' : ''}updated ${esc(fmtDate(n.updated_at))}`
     + `${n.labels.length ? ' · ' + n.labels.map((l) => `<span class="pill">${esc(l)}</span>`).join(' ') : ''}</div>`;
-  if (n.description) body += `<details><summary class="note" style="cursor:pointer">Description</summary><div class="md">${md(n.description)}</div></details>`;
+  if (n.description) body += `<details><summary class="note">Description</summary><div class="md">${md(n.description)}</div></details>`;
   if (n.error) body += `<div class="err">${esc(n.error)}</div>`;
   if (n.notesError) body += `<div class="err">Comments: ${esc(n.notesError)}</div>`;
   if (n.childrenError) body += `<div class="err">Child epics: ${esc(n.childrenError)}</div>`;
