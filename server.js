@@ -114,7 +114,7 @@ async function buildEpic(groupRef, iid, opts, depth, stats) {
   let kids = [];
   if (opts.children && depth < opts.depth) {
     if (loaded.children) kids = loaded.children;
-    else tasks.push(gl(`/groups/${groupSegment(epic.group_id)}/epics/${epic.iid}/epics`, {}, { all: true }).then((list) => { kids = list; }));
+    else tasks.push(gl(`/groups/${groupSegment(epic.group_id)}/epics/${epic.iid}/epics`, {}, { all: true }).then((list) => { kids = list; }).catch((err) => { node.childrenError = err.message; }));
   }
   await Promise.all(tasks);
   node.children = [];

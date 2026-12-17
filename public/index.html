@@ -147,7 +147,10 @@ let config = {}, lastData = null, filterText = '';
 async function api(p, opts) {
   const r = await fetch('api/' + p, opts); // relative: works behind a path-prefixed proxy
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  if (!r.ok) {
+    const message = j.error && !/^error$/i.test(j.error) ? j.error : '';
+    throw new Error(message || `The request failed (${r.status}${r.statusText && !/^error$/i.test(r.statusText) ? ` ${r.statusText}` : ''}). Run the connection test, then paste the epic address from the browser.`);
+  }
   return j;
 }
 function showError(e) { $('error').innerHTML = e ? `<div class="err">${esc(e.message || e)}</div>` : ''; }
@@ -203,6 +206,7 @@ function renderEpic(n, root, newestFirst) {
   if (n.description) body += `<details><summary class="note" style="cursor:pointer">Description</summary><div class="md">${md(n.description)}</div></details>`;
   if (n.error) body += `<div class="err">${esc(n.error)}</div>`;
   if (n.notesError) body += `<div class="err">Comments: ${esc(n.notesError)}</div>`;
+  if (n.childrenError) body += `<div class="err">Child epics: ${esc(n.childrenError)}</div>`;
   if (n.notes) {
     body += `<div class="note" style="margin-top:8px">${notes.length} comment${notes.length === 1 ? '' : 's'}${filterText ? ' matching' : ''}</div>`;
     body += ordered.map((c) => `<div class="comment${c.system ? ' system' : ''}"><div class="who"><b>${esc(c.author?.name || 'unknown')}</b> · ${esc(fmtDate(c.created_at))}</div><div class="md">${hl(md(c.body))}</div></div>`).join('');

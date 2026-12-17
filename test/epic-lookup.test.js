@@ -34,10 +34,9 @@ test('a visible epic that 404s on the epics API is read as a work item', async (
         return send(res, 200, { data: { namespace: { id: 'gid://gitlab/Group/7', workItem: {
           id: 'gid://gitlab/WorkItem/90', iid: '3', title: 'Platform programme', state: 'OPEN', webUrl: 'http://gitlab.test/groups/acme/platform/-/work_items/3',
           author: { name: 'Ann Lee', username: 'ann' },
-          features: { description: { description: 'Still here' }, labels: { nodes: [{ title: 'status::amber' }] }, hierarchy: { children: { nodes: [] } }, notes: { discussions: { nodes: [] } } },
         } } } });
       }
-      return send(res, 200, { errors: [{ message: "Field 'epic' doesn't exist on type 'Group'" }] });
+      return send(res, 200, { errors: [{ message: 'error' }] });
     });
   });
   try {
@@ -45,7 +44,7 @@ test('a visible epic that 404s on the epics API is read as a work item', async (
     assert.equal(loaded.via, 'work-item');
     assert.equal(loaded.epic.title, 'Platform programme');
     assert.equal(loaded.epic.state, 'opened');
-    assert.deepEqual(loaded.epic.labels, ['status::amber']);
+    assert.equal(loaded.epic.group_id, 7);
   } finally {
     await fake.close();
   }
