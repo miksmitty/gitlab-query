@@ -172,6 +172,8 @@ describe('gitlab connection setup', { concurrency: 1 }, () => {
 
   test('parseEpicRef allows a subpath and rejects a different host', () => {
     assert.deepEqual(parseEpicRef('https://git.example.com/gitlab/groups/acme/sub/-/epics/9', 'https://git.example.com/gitlab'), { group: 'acme/sub', iid: 9 });
+    assert.deepEqual(parseEpicRef('https://git.example.com/groups/acme/sub/-/work_items/4', 'https://git.example.com'), { group: 'acme/sub', iid: 4 });
+    assert.deepEqual(parseEpicRef('https://git.example.com/acme/sub/-/epics/4', 'https://git.example.com'), { group: 'acme/sub', iid: 4 });
     assert.throws(() => parseEpicRef('https://other.example.com/groups/acme/-/epics/9', 'https://git.example.com'), /other\.example\.com/);
     assert.deepEqual(parseEpicRef('acme/sub&9'), { group: 'acme/sub', iid: 9 });
     assert.equal(safeRedirect('http://gitlab.example.com/api/v4/metadata', 'https://gitlab.example.com/api/v4/metadata'), true);

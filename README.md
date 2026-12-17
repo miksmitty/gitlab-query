@@ -87,7 +87,7 @@ Use **Export…** on the results to save the report.
 | Token was rejected | Wrong, expired, revoked, or only part of it was copied. Create a new one. Check it belongs to this GitLab, not gitlab.com. |
 | Missing `read_api` / cannot use this deploy (or runner, trigger, feed) token | Create a personal access token with **read_api**. Those other token types cannot call the API. |
 | Free plan | Epics need Premium or Ultimate. Point Settings at the GitLab that hosts your epics. |
-| `GitLab 404 … not found, or no access` | Check the epic address, and that your account can open that epic in GitLab. A child epic in another group you can't see shows an error on that child only. |
+| `GitLab 404 …` | GitLab uses 404 when the token cannot see a private group, even if that group opens in your browser. The token has to be from the same account, with `read_api`. Paste the address from the epic page (`/-/epics/` or `/-/work_items/`). A child epic in a group you can't see shows an error on that child only. |
 | `That address is on …, not the configured GitLab` | The pasted address is on a different GitLab than the one in Settings. |
 | Page shows no comments | Untick filters; system notes are hidden unless you tick *Include system notes*. |
 
