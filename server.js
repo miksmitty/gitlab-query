@@ -1,4 +1,4 @@
-// gitlab-query — zero-dependency Node server.
+// gitlab-query — small Node server.
 // Serves a small web page and proxies read-only queries to GitLab, so the access token
 // stays on the server and never reaches the browser.
 if (typeof fetch !== 'function') {
@@ -12,12 +12,12 @@ const { HttpError, gl, parseEpicRef } = require('./lib/gitlab');
 const { lookupEpic, lookupEpics, groupSegment } = require('./lib/epic-lookup');
 const { testConnection } = require('./lib/connect');
 const { loadSettings, writeSettings, applyBody, noteOperatorCa } = require('./lib/settings');
+const { loadViewerSettings, saveViewerSettings } = require('./lib/db');
 const { chooseProxy, redactProxy, proxyHasPassword } = require('./lib/net');
 
 const PORT = process.env.PORT !== undefined && process.env.PORT !== '' ? Number(process.env.PORT) : 3180;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const ENV_KEYS = ['GITLAB_URL', 'GITLAB_TOKEN', 'GITLAB_CA_FILE', 'GITLAB_PROXY'];
-const viewerSettings = new Map();
 
 function configView(saved) {
   let envProxy = '';
@@ -158,13 +158,10 @@ async function openStore(req) {
     throw new HttpError(403, 'Sign in to use GitLab Query.');
   }
   if (!identity || !identity.verified || !identity.sub) throw new HttpError(403, 'Sign in to use GitLab Query.');
-  const key = `${identity.stage || 'production'}:${identity.sub}`;
-  if (!viewerSettings.has(key)) viewerSettings.set(key, { url: '', token: '', caFile: '', proxy: '' });
+  const viewer = `${identity.stage || 'production'}:${identity.sub}`;
   return {
-    current: { ...viewerSettings.get(key) },
-    save(next) {
-      viewerSettings.set(key, { url: next.url || '', token: next.token || '', caFile: next.caFile || '', proxy: next.proxy || '' });
-    },
+    current: await loadViewerSettings(viewer),
+    save(next) { return saveViewerSettings(viewer, next); },
   };
 }
 
@@ -176,7 +173,7 @@ async function route(req, url) {
     const body = parseJson(await readBody(req));
     const merged = applyBody(store.current, body);
     if (merged.error) throw new HttpError(400, merged.error);
-    store.save(merged.settings);
+    await store.save(merged.settings);
     return configView(merged.settings);
   }
   if (url.pathname === '/api/test' && (req.method === 'GET' || req.method === 'POST')) {

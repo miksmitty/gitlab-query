@@ -101,6 +101,6 @@ The same proxy and CA are used for epic queries, not only for the connection tes
 ## Notes
 
 - The server only listens on your own machine (`127.0.0.1`), port 3180 (change with `PORT=…`).
-- Alternatively set `GITLAB_URL` and `GITLAB_TOKEN` as environment variables instead of using Settings.
+- Alternatively set `GITLAB_URL` and `GITLAB_TOKEN` as environment variables instead of using Settings. On your own machine those values stay in `.env`. On the hosted app, each signed-in person has their own saved settings.
 - Uses the GitLab REST epics API (`/groups/:id/epics`, `…/epics`, `…/issues`, `…/notes`).
 - Behind a path-prefixed proxy it works too (the page uses relative URLs).
