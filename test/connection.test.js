@@ -446,6 +446,15 @@ describe('gitlab connection setup', { concurrency: 1 }, () => {
       const epic = await requestJson(`${base}/api/epic?ref=${encodeURIComponent(`http://127.0.0.1:${mockPort}/groups/acme/platform/-/epics/1`)}`, null, 'GET');
       assert.equal(epic.status, 200);
       assert.equal(epic.json.tree.title, 'Platform Modernisation Programme');
+      const commentText = (node) => (node.notes || []).map((note) => note.body).join('\n');
+      assert.match(commentText(epic.json.tree), /Reporting update — October/);
+      assert.match(commentText(epic.json.tree), /Contract decision approved/);
+      const dataMigration = (epic.json.tree.children || []).find((item) => item.title === 'Data migration');
+      assert.ok(dataMigration);
+      assert.match(commentText(dataMigration), /Dry-run 2 complete/);
+      const cutover = (dataMigration.children || []).find((item) => item.title === 'Customer data cutover');
+      assert.ok(cutover);
+      assert.match(commentText(cutover), /Cutover rehearsal/);
       const blocked = await requestJson(`${base}/api/settings`, { url: `http://127.0.0.1:${mockPort}`, token: '', caFile: '', proxy: proxyUrl });
       assert.equal(blocked.status, 400);
       assert.match(blocked.json.error, /paste the personal access token again/i);
