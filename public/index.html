@@ -80,14 +80,15 @@
       <div style="flex:2"><label>GitLab URL</label><input type="text" id="sUrl" placeholder="https://gitlab.mycompany.com" spellcheck="false"></div>
       <div style="flex:2"><label>Personal access token <span id="tokState"></span></label><input type="password" id="sToken" placeholder="glpat-…  (leave blank to keep the saved token)" autocomplete="new-password" spellcheck="false" autocapitalize="off"></div>
     </div>
-    <p class="note">In GitLab: avatar → Edit profile → Access tokens. Enable <b>read_api</b>. Enable <b>read_user</b> only if you want your name shown. The token is stored in a private <code>.env</code> file and is sent only to the host above — not to a sign-in page on another site.</p>
+    <p class="note">In GitLab: avatar → Edit profile → Access tokens. Enable <b>read_api</b>. Enable <b>read_user</b> only if you want your name shown. The token stays on the server for the person who saved it, and is sent only to the host above — not to a sign-in page on another site.</p>
     <details class="adv" id="netOpts">
       <summary>Company network — proxy or certificate</summary>
       <div class="row" style="margin-top:8px">
         <div style="flex:2"><label>Proxy URL <span id="proxyState"></span></label><input type="text" id="sProxy" placeholder="http://proxy.company.com:8080" spellcheck="false"></div>
-        <div style="flex:2"><label>Company CA certificate file</label><input type="text" id="sCa" placeholder="/path/to/company-ca.pem" spellcheck="false"></div>
+        <div style="flex:2"><label>Company CA certificate</label><input type="text" id="sCa" placeholder="paste the PEM text" spellcheck="false"></div>
       </div>
       <label style="display:inline-flex;gap:6px;align-items:center;margin-top:8px;color:var(--ink);font-size:13px"><input type="checkbox" id="sDirect"> Connect directly (don’t use a proxy)</label>
+      <p class="note">Paste the token again when you change the proxy. For the CA, paste the certificate text (it starts with -----BEGIN CERTIFICATE-----).</p>
       <p class="note" id="proxyHint"></p>
     </details>
     <div class="row" style="margin-top:10px">
@@ -147,7 +148,10 @@ let config = {}, lastData = null, filterText = '';
 async function api(p, opts) {
   const r = await fetch('api/' + p, opts); // relative: works behind a path-prefixed proxy
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  if (!r.ok) {
+    const message = j.error && !/^error$/i.test(j.error) ? j.error : '';
+    throw new Error(message || `The request failed (${r.status}${r.statusText && !/^error$/i.test(r.statusText) ? ` ${r.statusText}` : ''}). Run the connection test, then paste the epic address from the browser.`);
+  }
   return j;
 }
 function showError(e) { $('error').innerHTML = e ? `<div class="err">${esc(e.message || e)}</div>` : ''; }
@@ -203,6 +207,7 @@ function renderEpic(n, root, newestFirst) {
   if (n.description) body += `<details><summary class="note" style="cursor:pointer">Description</summary><div class="md">${md(n.description)}</div></details>`;
   if (n.error) body += `<div class="err">${esc(n.error)}</div>`;
   if (n.notesError) body += `<div class="err">Comments: ${esc(n.notesError)}</div>`;
+  if (n.childrenError) body += `<div class="err">Child epics: ${esc(n.childrenError)}</div>`;
   if (n.notes) {
     body += `<div class="note" style="margin-top:8px">${notes.length} comment${notes.length === 1 ? '' : 's'}${filterText ? ' matching' : ''}</div>`;
     body += ordered.map((c) => `<div class="comment${c.system ? ' system' : ''}"><div class="who"><b>${esc(c.author?.name || 'unknown')}</b> · ${esc(fmtDate(c.created_at))}</div><div class="md">${hl(md(c.body))}</div></div>`).join('');
