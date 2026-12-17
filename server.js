@@ -13,7 +13,6 @@ const { lookupEpic, lookupEpics, groupSegment } = require('./lib/epic-lookup');
 const { testConnection } = require('./lib/connect');
 const { loadSettings, writeSettings, applyBody } = require('./lib/settings');
 const { assertDestination } = require('./lib/destinations');
-const { loadViewerSettings, saveViewerSettings } = require('./lib/db');
 const { chooseProxy, redactProxy, proxyHasPassword } = require('./lib/net');
 
 const PORT = process.env.PORT !== undefined && process.env.PORT !== '' ? Number(process.env.PORT) : 3180;
@@ -152,34 +151,19 @@ function settingsFromBody(saved, body) {
   return merged.settings;
 }
 
-async function openStore(req) {
-  if (!process.env.CURSOR_APP_ID) {
-    return {
-      current: loadSettings(),
-      save(next) {
-        writeSettings(next);
-        rememberFileSettings();
-      },
-    };
-  }
-  const { getIdentity } = await import('./cursor/identity.js');
-  let identity;
-  try {
-    identity = await getIdentity(req);
-  } catch {
-    throw new HttpError(403, 'Sign in to use GitLab Query.');
-  }
-  if (!identity || !identity.verified || !identity.sub) throw new HttpError(403, 'Sign in to use GitLab Query.');
-  const viewer = `${identity.stage || 'production'}:${identity.sub}`;
+function openStore() {
   return {
-    current: await loadViewerSettings(viewer),
-    save(next) { return saveViewerSettings(viewer, next); },
+    current: loadSettings(),
+    save(next) {
+      writeSettings(next);
+      rememberFileSettings();
+    },
   };
 }
 
 async function route(req, url) {
   const query = Object.fromEntries(url.searchParams);
-  const store = await openStore(req);
+  const store = openStore();
   if (url.pathname === '/api/config' && req.method === 'GET') return configView(store.current);
   if (url.pathname === '/api/settings' && req.method === 'POST') {
     const body = parseJson(await readBody(req));
