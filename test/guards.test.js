@@ -5,6 +5,7 @@ const { caOptions } = require('../lib/proxy');
 const { request } = require('../lib/net');
 const dns = require('dns');
 const http = require('http');
+const { normalizeToken } = require('../lib/settings');
 
 test('metadata and link-local addresses are refused before a connection', async () => {
   await assert.rejects(assertDestination(new URL('http://169.254.169.254/')), /will not call/);
@@ -46,4 +47,10 @@ test('through a proxy the target is named, even when this machine cannot resolve
   await assert.rejects(request('https://gitlab.company.invalid/api/v4/user', { proxy: `http://127.0.0.1:${proxy.address().port}` }), /refused the tunnel/);
   proxy.close();
   assert.deepEqual(seen, ['gitlab.company.invalid:443']);
+});
+
+test('a routable token keeps its dots, and a trailing full stop is dropped', () => {
+  const token = `glpat-${'A'.repeat(27)}.01.0w1abcdef`;
+  assert.equal(normalizeToken(token).token, token);
+  assert.equal(normalizeToken(`my token is ${token}.`).token, token);
 });
