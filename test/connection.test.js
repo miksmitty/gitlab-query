@@ -28,7 +28,7 @@ function startHttp(handler) {
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
-      hits.push({ url: req.url, headers: req.headers });
+      hits.push({ url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString() });
       handler(req, res, hits.at(-1));
     });
   });
@@ -535,3 +535,29 @@ function requestJson(url, body, method) {
     req.end();
   });
 }
+
+describe('epic search fallbacks', () => {
+  const { lookupEpics } = require('../lib/epic-lookup');
+  test('falls back to work items when the epics APIs fail, and names each failure when all fail', async () => {
+    resetAuthStyle();
+    const queries = [];
+    const fake = await startHttp((req, res, hit) => {
+      if (req.url.startsWith('/api/graphql')) {
+        const { query } = JSON.parse(hit.body);
+        queries.push(query);
+        if (query.includes('epics(')) return send(res, 200, { errors: [{ message: "Field 'epics' doesn't exist on type 'Group'" }] });
+        return send(res, 200, { data: { group: { workItems: { nodes: [{ iid: '7', title: 'Platform renewal', state: 'OPEN', webUrl: 'http://x/groups/a/-/work_items/7', updatedAt: '2026-01-01T00:00:00Z', widgets: [{ type: 'LABELS', labels: { nodes: [{ title: 'q1' }] } }] }] } } } });
+      }
+      send(res, 404, { message: '404 Not Found' });
+    });
+    const list = await lookupEpics('a', { state: 'opened', search: 'plat' }, { url: fake.url, token: TOKEN, proxy: '', caFile: '' });
+    assert.equal(list.length, 1);
+    assert.equal(list[0].title, 'Platform renewal');
+    assert.equal(list[0].state, 'opened');
+    assert.deepEqual(list[0].labels, ['q1']);
+
+    const dead = await startHttp((req, res) => send(res, req.url.startsWith('/api/v4/groups/a') && !req.url.includes('epics') ? 200 : 404, { message: '404 Not Found' }));
+    await assert.rejects(lookupEpics('a', { state: 'opened' }, { url: dead.url, token: TOKEN, proxy: '', caFile: '' }), /What GitLab said.*epics API/);
+    await close(fake.server); await close(dead.server);
+  });
+});

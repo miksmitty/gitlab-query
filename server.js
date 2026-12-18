@@ -187,7 +187,7 @@ async function route(req, url) {
     if (!query.group) throw new HttpError(400, 'Enter a group.');
     const params = { state: query.state || 'opened', search: query.search || undefined, labels: query.labels || undefined, include_descendant_groups: 'true', order_by: 'updated_at', sort: 'desc' };
     const list = await lookupEpics(query.group, params, store.current);
-    return { epics: list.map((epic) => ({ iid: epic.iid, group_id: epic.group_id, title: epic.title, state: epic.state, web_url: epic.web_url, labels: epic.labels || [], parent_iid: epic.parent_iid || null, start_date: epic.start_date, due_date: epic.due_date, updated_at: epic.updated_at, group: (epic.web_url.match(/\/groups\/(.+?)\/-\/epics/) || [])[1] || query.group })) };
+    return { epics: list.map((epic) => ({ iid: epic.iid, group_id: epic.group_id, title: epic.title, state: epic.state, web_url: epic.web_url, labels: epic.labels || [], parent_iid: epic.parent_iid || null, start_date: epic.start_date, due_date: epic.due_date, updated_at: epic.updated_at, group: (String(epic.web_url || '').match(/\/groups\/(.+?)\/-\/(?:epics|work_items)/) || [])[1] || query.group })) };
   }
   throw new HttpError(404, 'Not found');
 }
