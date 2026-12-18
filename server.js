@@ -167,7 +167,7 @@ async function route(req, url) {
     const body = req.method === 'POST' ? parseJson(await readBody(req)) : {};
     const candidate = settingsFromBody(store.current, body);
     guardGitlab(candidate.url);
-    return testConnection(candidate);
+    return testConnection({ ...candidate, sendAnyway: body.sendAnyway === true });
   }
   if (url.pathname === '/api/epic' && req.method === 'GET') {
     const base = store.current.url;

@@ -54,3 +54,25 @@ test('a routable token keeps its dots, and a trailing full stop is dropped', () 
   assert.equal(normalizeToken(token).token, token);
   assert.equal(normalizeToken(`my token is ${token}.`).token, token);
 });
+
+test('a token in .env is cleaned before it goes into a header', () => {
+  const os = require('os');
+  const fsx = require('fs');
+  const pathx = require('path');
+  const { loadSettings } = require('../lib/settings');
+  const dir = fsx.mkdtempSync(pathx.join(os.tmpdir(), 'glq-'));
+  const file = pathx.join(dir, '.env');
+  const tok = 'glpat-abcdefghijklmnopqrst';
+  const cases = [
+    `GITLAB_TOKEN=${tok} # my token\n`,
+    `export GITLAB_TOKEN=${tok}\n`,
+    `GITLAB_TOKEN=" ${tok} "\n`,
+    `GITLAB_TOKEN=Bearer ${tok}\n`,
+    `GITLAB_TOKEN=${tok.slice(0, 8)}\u200B${tok.slice(8)}\r\n`,
+  ];
+  for (const text of cases) {
+    fsx.writeFileSync(file, text);
+    assert.equal(loadSettings(file, {}).token, tok, JSON.stringify(text));
+  }
+  fsx.rmSync(dir, { recursive: true, force: true });
+});

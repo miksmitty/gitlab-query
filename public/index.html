@@ -34,6 +34,8 @@
   .checks li.ok { border-color:var(--ok); }
   .checks li.warn { border-color:var(--warn); background:#fff8f0; }
   .checks li.fail { border-color:#c23434; background:#fdecec; }
+  .trace { border-collapse:collapse; font-size:12px; margin-top:6px; width:100%; }
+  .trace th, .trace td { border:1px solid var(--line); padding:3px 6px; text-align:left; word-break:break-all; }
   .checks .fix { display:block; margin-top:2px; }
   .note { color:var(--mute); font-size:12px; }
   .summary { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
@@ -94,6 +96,7 @@
     <div class="row" style="margin-top:10px">
       <div style="flex:0"><button class="primary" id="saveSettings" type="button">Save &amp; test</button></div>
       <div style="flex:0"><button class="ghost" id="testOnly" type="button">Test only</button></div>
+      <div style="flex:0"><button class="ghost hidden" id="forceTest" type="button">Try with token anyway</button></div>
       <div style="flex:0"><button class="ghost hidden" id="saveAnyway" type="button">Save anyway</button></div>
     </div>
     <div id="testResult"></div>
@@ -311,7 +314,11 @@ function renderChecks(test) {
   if (!test) { $('testResult').innerHTML = ''; return; }
   const mark = { ok: '✓', warn: '!', fail: '✗' };
   const items = (test.checks || []).map((c) => `<li class="${esc(c.status)}"><b>${mark[c.status] || '•'} ${esc(c.title)}</b>${c.detail ? `<div>${esc(c.detail)}</div>` : ''}${c.fix ? `<span class="fix">${esc(c.fix)}</span>` : ''}</li>`).join('');
-  $('testResult').innerHTML = `<p><b>${esc(test.summary || '')}</b></p><ul class="checks">${items}</ul>${test.ok ? '' : '<p class="note">Nothing was saved.</p>'}`;
+  const info = test.tokenInfo ? `<p class="note">Token read as <code>${esc(test.tokenInfo.preview)}</code>, ${test.tokenInfo.length} characters. ${test.tokenSent ? 'It was sent to GitLab.' : 'It was not sent.'}</p>` : '';
+  const rows = (test.trace || []).map((t) => `<tr><td>${esc(t.label)}</td><td>${esc(t.url)}</td><td>${esc(String(t.status))}${t.type ? ' ' + esc(t.type) : ''}</td><td>${t.sentToken ? '✓ ' + esc(t.header) : 'no'}</td><td>${esc(t.redirect ? 'redirect to ' + t.redirect + ' (not followed)' : '')}</td></tr>`).join('');
+  const trace = rows ? `<details><summary>What was sent (${test.trace.length} request${test.trace.length === 1 ? '' : 's'})</summary><table class="trace"><tr><th>Step</th><th>URL</th><th>Reply</th><th>Token sent</th><th>Redirect</th></tr>${rows}</table></details>` : '';
+  $('testResult').innerHTML = `<p><b>${esc(test.summary || '')}</b></p>${info}<ul class="checks">${items}</ul>${trace}${test.ok ? '' : '<p class="note">Nothing was saved.</p>'}`;
+  $('forceTest').classList.toggle('hidden', !test.canForce);
 }
 async function loadConfig() {
   config = await api('config');
@@ -337,12 +344,14 @@ async function loadConfig() {
 }
 $('sDirect').onchange = () => { $('sProxy').disabled = $('sDirect').checked; };
 $('settingsBtn').onclick = () => $('settings').classList.toggle('hidden');
-async function runSetup(save) {
+async function runSetup(save, force) {
   showError();
   $('saveAnyway').classList.add('hidden');
+  $('forceTest').classList.add('hidden');
   $('testResult').innerHTML = '<p class="note">Testing the connection…</p>';
   $('saveSettings').disabled = true; $('testOnly').disabled = true;
   const body = settingsBody();
+  if (force) body.sendAnyway = true;
   try {
     const test = await api('test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (test.url) $('sUrl').value = test.url;
@@ -363,6 +372,7 @@ async function runSetup(save) {
 }
 $('saveSettings').onclick = () => runSetup(true);
 $('testOnly').onclick = () => runSetup(false);
+$('forceTest').onclick = () => runSetup(false, true);
 $('saveAnyway').onclick = async () => {
   showError();
   try {

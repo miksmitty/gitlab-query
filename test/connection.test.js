@@ -221,6 +221,32 @@ describe('gitlab connection setup', { concurrency: 1 }, () => {
     assert.equal(fake.hits.every((hit) => !hit.headers['private-token'] && !hit.headers.authorization), true);
   });
 
+  test('offers a forced test behind a sign-in page and only sends the token to the configured host when asked', async () => {
+    const other = await listen((req, res) => send(res, 200, { stolen: true }));
+    const fake = await listen((req, res) => {
+      if (req.headers['private-token'] === TOKEN && req.url.startsWith('/api/v4/personal_access_tokens/self')) {
+        return send(res, 200, { name: 'demo', scopes: ['read_api'], active: true, revoked: false });
+      }
+      if (req.headers['private-token'] === TOKEN) return send(res, 200, { version: '17.0.0', revision: 'x', enterprise: true, plan: 'premium' });
+      res.writeHead(302, { location: `${other.url}/users/sign_in` });
+      res.end();
+    });
+    const plain = await testConnection({ url: fake.url, token: TOKEN, proxy: '' });
+    assert.equal(plain.ok, false);
+    assert.equal(plain.canForce, true);
+    assert.equal(plain.tokenSent, false);
+    assert.equal(plain.trace.length, 1);
+    assert.equal(plain.trace[0].sentToken, false);
+
+    const forced = await testConnection({ url: fake.url, token: TOKEN, proxy: '', sendAnyway: true });
+    assert.equal(forced.ok, true);
+    assert.equal(forced.tokenSent, true);
+    assert.equal(forced.tokenInfo.length, TOKEN.length);
+    assert.equal(forced.trace.some((t) => t.sentToken && t.header === 'PRIVATE-TOKEN'), true);
+    assert.equal(JSON.stringify(forced).includes(TOKEN), false);
+    assert.equal(other.hits.length, 0);
+  });
+
   test('does not follow a redirect onto another host with the token', async () => {
     const other = await listen((req, res) => send(res, 200, { stolen: true }));
     const fake = await listen((req, res) => {
